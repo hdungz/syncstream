@@ -1,0 +1,33 @@
+# Bí mật
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Node
+node_modules/
+dist/
+build/
+
+# Media thử nghiệm
+*.mp4
+*.m4a
+*.wav
+*.ts
+*.m3u8
+
+.DS_Store
