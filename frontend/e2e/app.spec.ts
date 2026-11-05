@@ -84,12 +84,12 @@ test("student can navigate classes and sessions at 375 px without teacher contro
   await page.setViewportSize({ width: 375, height: 812 });
   const external = await setup(page, "student");
   await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Lớp học" })).toBeVisible();
+  await page.getByRole("button", { name: "Tham gia lớp", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "Lớp của tôi" }),
+    page.getByRole("dialog", { name: "Tham gia lớp" }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "Tham gia lớp học" }),
-  ).toBeVisible();
+  await page.keyboard.press("Escape");
   await noOverflow(page);
   await page.getByRole("link", { name: /Vào lớp học/ }).click();
   await expect(
@@ -99,7 +99,7 @@ test("student can navigate classes and sessions at 375 px without teacher contro
     0,
   );
   await noOverflow(page);
-  await page.getByRole("link", { name: /Vào buổi học/ }).click();
+  await page.getByRole("link", { name: /Vào phòng/ }).click();
   await expect(
     page.getByRole("heading", { name: "Buổi học chưa bắt đầu" }),
   ).toBeVisible();
@@ -110,7 +110,7 @@ test("student can navigate classes and sessions at 375 px without teacher contro
   await page
     .getByRole("textbox", { name: "Tin nhắn cho lớp" })
     .fill("Chào cả lớp");
-  await expect(page.getByRole("button", { name: "Gửi ↑" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Gửi" })).toBeEnabled();
   await noOverflow(page);
   expect(external).toEqual([]);
 });
@@ -124,17 +124,20 @@ test("teacher sees join code and session form, and reveals broadcast details exp
   await expect(
     page.getByRole("textbox", { name: "Mã lớp", exact: true }),
   ).toHaveValue("K7Q2XM");
+  await page.getByRole("button", { name: "Tạo buổi học", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "Tạo buổi học" }),
+    page.getByRole("dialog", { name: "Tạo buổi học" }),
   ).toBeVisible();
+  await page.keyboard.press("Escape");
   await noOverflow(page);
-  await page.getByRole("link", { name: /Vào buổi học/ }).click();
+  await page.getByRole("link", { name: /Vào phòng/ }).click();
   await page.locator("summary").click();
-  const streamKey = page.getByLabel("Khóa luồng (Stream Key)", { exact: true });
+  const streamKey = page.getByLabel("Khóa luồng", { exact: true });
   await expect(streamKey).toHaveAttribute("type", "password");
-  await page.getByRole("button", { name: "Hiện khóa" }).click();
+  await page.getByRole("button", { name: "Hiện" }).click();
   await expect(streamKey).toHaveAttribute("type", "text");
   await expect(streamKey).toHaveValue("demo-stream-key");
+  await page.locator(".chat-message").hover();
   await expect(
     page.getByRole("button", { name: "Xóa", exact: true }),
   ).toBeVisible();

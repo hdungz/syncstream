@@ -23,55 +23,11 @@ function AuthShell({
 }) {
   return (
     <main className="auth-layout">
-      <aside className="auth-story">
+      <section className="auth-card" aria-labelledby="auth-title">
         <Brand />
-        <div className="story-content">
-          <span className="eyebrow">KHÔNG GIAN HỌC TẬP TRỰC TUYẾN</span>
-          <h1>
-            Lớp học luôn
-            <br />ở ngay bên bạn.
-          </h1>
-          <p>
-            Theo dõi bài giảng trực tiếp, trao đổi cùng lớp và tiếp nối việc học
-            theo cách của bạn.
-          </p>
-          <div className="story-illustration" aria-hidden="true">
-            <div className="mock-screen">
-              <span className="mock-dot" /> Lớp học trực tiếp
-              <div className="mock-board">
-                <span>
-                  Học cùng nhau.
-                  <br />
-                  <b>Tiến xa hơn.</b>
-                </span>
-                <div className="mock-bars">
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                </div>
-              </div>
-              <span className="mock-caption">
-                ● Kết nối với lớp học của bạn
-              </span>
-            </div>
-            <div className="floating-note">✦ Một không gian, nhiều kết nối</div>
-          </div>
-        </div>
-        <small>SyncStream · Đồng hành cùng mỗi buổi học</small>
-      </aside>
-      <section className="auth-form-area">
-        <div className="mobile-brand">
-          <Brand />
-        </div>
-        <div className="auth-card">
-          <span className="eyebrow">CHÀO MỪNG ĐẾN SYNCSTREAM</span>
-          <h2>{title}</h2>
-          <p className="muted">{intro}</p>
-          {children}
-        </div>
-        <p className="auth-footer">Dành cho giảng viên và sinh viên đại học</p>
+        <h1 id="auth-title">{title}</h1>
+        <p className="muted">{intro}</p>
+        {children}
       </section>
     </main>
   );
@@ -93,12 +49,20 @@ export function LoginPage() {
       ? from
       : "/";
   if (auth.loading) return <Loading />;
-  if (auth.user) return <Navigate to={destination} replace />;
+  if (auth.user && !(import.meta.env.DEV && import.meta.env.VITE_MOCK === "1"))
+    return <Navigate to={destination} replace />;
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
     setBusy(true);
     try {
+      if (import.meta.env.DEV && import.meta.env.VITE_MOCK === "1") {
+        const mock = await import("../mock/fixtures");
+        mock.login();
+        await auth.refresh();
+        navigate(destination, { replace: true });
+        return;
+      }
       const result = await signIn({
         username: email.trim(),
         password,
@@ -123,7 +87,10 @@ export function LoginPage() {
     }
   }
   return (
-    <AuthShell title="Đăng nhập" intro="Tiếp tục hành trình học tập của bạn.">
+    <AuthShell
+      title="Đăng nhập"
+      intro="Sử dụng tài khoản của bạn để vào lớp học."
+    >
       <ErrorNotice message={error || auth.error} />
       <form onSubmit={(event) => void submit(event)} className="form-stack">
         <label>
@@ -150,7 +117,7 @@ export function LoginPage() {
           />
         </label>
         <button className="button full-width" disabled={busy}>
-          {busy ? "Đang đăng nhập…" : "Đăng nhập →"}
+          {busy ? "Đang đăng nhập…" : "Đăng nhập"}
         </button>
       </form>
       <p className="auth-link">
@@ -176,6 +143,10 @@ export function SignupPage() {
     setBusy(true);
     try {
       if (!name.trim()) throw new AppError("Vui lòng nhập họ tên.");
+      if (import.meta.env.DEV && import.meta.env.VITE_MOCK === "1") {
+        navigate("/confirm", { state: { email: email.trim() } });
+        return;
+      }
       const result = await signUp({
         username: email.trim(),
         password,
@@ -193,7 +164,7 @@ export function SignupPage() {
   return (
     <AuthShell
       title="Tạo tài khoản"
-      intro="Bắt đầu kết nối với lớp học của bạn."
+      intro="Nhập thông tin để đăng ký tài khoản."
     >
       <ErrorNotice message={error} />
       <form className="form-stack" onSubmit={(event) => void submit(event)}>
@@ -238,7 +209,7 @@ export function SignupPage() {
           </span>
         </label>
         <button className="button full-width" disabled={busy}>
-          {busy ? "Đang tạo tài khoản…" : "Tạo tài khoản →"}
+          {busy ? "Đang tạo tài khoản…" : "Tạo tài khoản"}
         </button>
       </form>
       <p className="small muted">
@@ -267,6 +238,10 @@ export function ConfirmPage() {
     setError("");
     setNotice("");
     try {
+      if (import.meta.env.DEV && import.meta.env.VITE_MOCK === "1") {
+        setConfirmed(true);
+        return;
+      }
       await confirmSignUp({
         username: email.trim(),
         confirmationCode: code.trim(),
@@ -283,7 +258,8 @@ export function ConfirmPage() {
     setError("");
     setNotice("");
     try {
-      await resendSignUpCode({ username: email.trim() });
+      if (!(import.meta.env.DEV && import.meta.env.VITE_MOCK === "1"))
+        await resendSignUpCode({ username: email.trim() });
       setNotice("Đã gửi mã mới. Hãy kiểm tra hộp thư và thư rác.");
     } catch (error) {
       setError(errorMessage(error));
@@ -302,7 +278,7 @@ export function ConfirmPage() {
     >
       {confirmed ? (
         <Link className="button full-width" to="/login">
-          Đến trang đăng nhập →
+          Đến trang đăng nhập
         </Link>
       ) : (
         <>

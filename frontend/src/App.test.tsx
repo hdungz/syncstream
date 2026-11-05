@@ -85,6 +85,12 @@ function open(path: string) {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute("open");
+  };
   vi.mocked(useAuth).mockReturnValue(auth);
   vi.mocked(api.classes).mockResolvedValue([
     {
@@ -119,12 +125,10 @@ describe("Vietnamese app flows", () => {
   it("displays student classes with join form and hides class creation", async () => {
     open("/");
     await screen.findByRole("heading", { name: "Điện toán đám mây" });
-    expect(
-      screen.getByRole("heading", { name: "Tham gia lớp học" }),
-    ).toBeDefined();
-    expect(
-      screen.queryByRole("heading", { name: "Tạo lớp học mới" }),
-    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Tham gia lớp" }));
+    expect(screen.getByRole("dialog", { name: "Tham gia lớp" })).toBeDefined();
+    expect(screen.getByLabelText("Mã tham gia")).toBeDefined();
+    expect(screen.queryByRole("heading", { name: "Tạo lớp" })).toBeNull();
   });
   it("does not show teacher controls in a class where a teacher is only enrolled as a student", async () => {
     vi.mocked(useAuth).mockReturnValue({
@@ -191,7 +195,7 @@ describe("Vietnamese app flows", () => {
     fireEvent.change(screen.getByLabelText("Mật khẩu"), {
       target: { value: "matkhau123" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Tạo tài khoản →" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tạo tài khoản" }));
     await screen.findByRole("heading", { name: "Xác nhận email" });
     expect(signUp).toHaveBeenCalledWith({
       username: "anh@example.edu.vn",

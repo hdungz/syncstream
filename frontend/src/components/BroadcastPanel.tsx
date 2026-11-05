@@ -16,22 +16,15 @@ function BroadcastDetails({ sessionId }: { sessionId: string }) {
       {loading && <Loading>Đang lấy thông tin phát…</Loading>}
       {data && (
         <div className="broadcast-fields">
-          <CopyField
-            label="Địa chỉ máy chủ (Server)"
-            value={data.ingest_endpoint}
-          />
-          <CopyField
-            label="Khóa luồng (Stream Key)"
-            value={data.stream_key}
-            secret
-          />
+          <CopyField label="Máy chủ" value={data.ingest_endpoint} />
+          <CopyField label="Khóa luồng" value={data.stream_key} secret />
         </div>
       )}
       <div className="obs-guide">
         <h3>Thiết lập OBS Studio</h3>
         <ol>
           <li>
-            Mở <strong>Settings → Stream</strong>.
+            Mở <strong>Settings / Stream</strong>.
           </li>
           <li>
             Chọn Service <strong>“Custom…”</strong>.
@@ -64,11 +57,7 @@ export function BroadcastPanel({ sessionId }: { sessionId: string }) {
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary>
-        <span>
-          <span className="eyebrow">DÀNH CHO GIẢNG VIÊN</span>
-          <strong>Phát trực tiếp</strong>
-        </span>
-        <span className="muted small">Thông tin kết nối OBS</span>
+        <strong>Thiết lập phát (OBS)</strong>
       </summary>
       {open && <BroadcastDetails sessionId={sessionId} />}
     </details>

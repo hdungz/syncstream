@@ -40,7 +40,7 @@ export function CopyField({
             aria-pressed={revealed}
             onClick={() => setRevealed(!revealed)}
           >
-            {revealed ? "Ẩn khóa" : "Hiện khóa"}
+            {revealed ? "Ẩn" : "Hiện"}
           </button>
         )}
         <button

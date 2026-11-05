@@ -32,6 +32,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setLoading(true);
     setError("");
     try {
+      if (import.meta.env.DEV && import.meta.env.VITE_MOCK === "1") {
+        const mock = await import("../mock/fixtures");
+        setUser(mock.isSignedOut() ? null : mock.getUser());
+        return;
+      }
       const [current, session, attributes] = await Promise.all([
         getCurrentUser(),
         fetchAuthSession(),
@@ -77,7 +82,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   async function logout() {
-    await signOut();
+    if (import.meta.env.DEV && import.meta.env.VITE_MOCK === "1") {
+      const mock = await import("../mock/fixtures");
+      mock.logout();
+    } else await signOut();
     setUser(null);
   }
 

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
+    "dev:mock": "VITE_MOCK=1 vite --host 0.0.0.0",
     "gen:api": "openapi-typescript ../backend/openapi.json -o src/api/schema.d.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0",

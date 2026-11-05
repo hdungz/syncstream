@@ -30,6 +30,23 @@ export function useChatRoom(sessionId: string, userId: string) {
     setError("");
     setModerated(false);
     setState("connecting");
+    if (import.meta.env.DEV && import.meta.env.VITE_MOCK === "1") {
+      void import("../mock/fixtures")
+        .then(async (mock) => {
+          const token = await api.chatToken(sessionId, controller.signal);
+          if (disposed) return;
+          setMessages(mock.seededMessages());
+          setCapabilities(token.capabilities);
+          setState("connected");
+        })
+        .catch((error) => {
+          if (!disposed) setError(errorMessage(error));
+        });
+      return () => {
+        disposed = true;
+        controller.abort();
+      };
+    }
     const room = new ChatRoom({
       regionOrUrl: config.region,
       maxReconnectAttempts: 3,
@@ -106,6 +123,29 @@ export function useChatRoom(sessionId: string, userId: string) {
 
   const reconnect = useCallback(() => setRevision((n) => n + 1), []);
   async function send(content: string) {
+    if (import.meta.env.DEV && import.meta.env.VITE_MOCK === "1") {
+      if (
+        !content.trim() ||
+        content.length > 500 ||
+        !capabilities.includes("SEND_MESSAGE")
+      )
+        throw new AppError(
+          "Tin nhắn cần từ 1 đến 500 ký tự và quyền gửi tin nhắn.",
+        );
+      const mock = await import("../mock/fixtures");
+      const user = mock.getUser();
+      const message = {
+        id: crypto.randomUUID(),
+        sender: {
+          userId,
+          attributes: { displayName: user.name, role: user.role },
+        },
+        content: content.trim(),
+        sendTime: new Date(),
+      } as ChatMessage;
+      setMessages((previous) => [...previous, message].slice(-300));
+      return;
+    }
     const room = roomRef.current;
     if (!room || room.state !== "connected")
       throw new AppError("Trò chuyện chưa kết nối. Vui lòng thử lại.");
@@ -116,6 +156,14 @@ export function useChatRoom(sessionId: string, userId: string) {
     await room.sendMessage(new SendMessageRequest(content.trim()));
   }
   async function deleteMessage(id: string) {
+    if (import.meta.env.DEV && import.meta.env.VITE_MOCK === "1") {
+      if (!capabilities.includes("DELETE_MESSAGE"))
+        throw new AppError("Bạn không có quyền xóa tin nhắn.");
+      setMessages((previous) =>
+        previous.filter((message) => message.id !== id),
+      );
+      return;
+    }
     if (!roomRef.current || !capabilities.includes("DELETE_MESSAGE"))
       throw new AppError("Bạn không có quyền xóa tin nhắn.");
     await roomRef.current.deleteMessage(
@@ -124,6 +172,14 @@ export function useChatRoom(sessionId: string, userId: string) {
     setMessages((previous) => previous.filter((item) => item.id !== id));
   }
   async function disconnectUser(id: string) {
+    if (import.meta.env.DEV && import.meta.env.VITE_MOCK === "1") {
+      if (!capabilities.includes("DISCONNECT_USER"))
+        throw new AppError("Bạn không có quyền ngắt kết nối thành viên.");
+      setMessages((previous) =>
+        previous.filter((message) => message.sender.userId !== id),
+      );
+      return;
+    }
     if (!roomRef.current || !capabilities.includes("DISCONNECT_USER"))
       throw new AppError("Bạn không có quyền ngắt kết nối thành viên.");
     await roomRef.current.disconnectUser(

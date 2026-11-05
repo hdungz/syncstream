@@ -6,16 +6,18 @@ export const config = {
   region: import.meta.env.VITE_AWS_REGION as string,
 };
 
-for (const [key, value] of Object.entries(config)) {
-  if (!value)
-    throw new Error(`Thiếu cấu hình ${key}. Kiểm tra tệp môi trường Vite.`);
-}
+if (!(import.meta.env.DEV && import.meta.env.VITE_MOCK === "1")) {
+  for (const [key, value] of Object.entries(config)) {
+    if (!value)
+      throw new Error(`Thiếu cấu hình ${key}. Kiểm tra tệp môi trường Vite.`);
+  }
 
-Amplify.configure({
-  Auth: {
-    Cognito: {
-      userPoolId: config.userPoolId,
-      userPoolClientId: config.userPoolClientId,
+  Amplify.configure({
+    Auth: {
+      Cognito: {
+        userPoolId: config.userPoolId,
+        userPoolClientId: config.userPoolClientId,
+      },
     },
-  },
-});
+  });
+}

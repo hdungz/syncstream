@@ -1,0 +1,142 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as cognito from "aws-amplify/auth";
+import { App } from "./App";
+
+vi.mock("./config", () => ({ config: { region: "unused-in-mock" } }));
+vi.mock("aws-amplify/auth", () => ({
+  getCurrentUser: vi.fn(),
+  fetchAuthSession: vi.fn(),
+  fetchUserAttributes: vi.fn(),
+  signOut: vi.fn(),
+  signIn: vi.fn(),
+  signUp: vi.fn(),
+  confirmSignUp: vi.fn(),
+  resendSignUpCode: vi.fn(),
+}));
+vi.mock("amazon-ivs-player", () => ({ isPlayerSupported: false }));
+const { roomConstructor } = vi.hoisted(() => ({ roomConstructor: vi.fn() }));
+vi.mock("amazon-ivs-chat-messaging", () => ({
+  ChatRoom: class {
+    constructor() {
+      roomConstructor();
+      throw new Error("Mock must never open IVS Chat");
+    }
+  },
+  SendMessageRequest: class {},
+  DeleteMessageRequest: class {},
+  DisconnectUserRequest: class {},
+}));
+
+beforeEach(() => {
+  vi.stubEnv("VITE_MOCK", "1");
+  vi.stubEnv("DEV", true);
+  sessionStorage.clear();
+  sessionStorage.setItem("mock-role", "teacher");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => {
+      throw new Error("Mock must never fetch the API");
+    }),
+  );
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute("open");
+  };
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  vi.clearAllMocks();
+});
+afterEach(() => {
+  cleanup();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(roomConstructor).not.toHaveBeenCalled();
+  for (const fn of Object.values(cognito)) expect(fn).not.toHaveBeenCalled();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+function open(path: string) {
+  window.history.replaceState(null, "", path);
+  render(<App />);
+}
+
+describe("isolated mock preview", () => {
+  it("loads all three classes and creates a class through the dialog without a backend", async () => {
+    open("/");
+    await screen.findByRole("heading", { name: "Điện toán đám mây — Nhóm 1" });
+    await screen.findByRole("heading", { name: "Phát triển ứng dụng web" });
+    await screen.findByRole("heading", { name: "Cơ sở dữ liệu" });
+    fireEvent.click(screen.getByRole("button", { name: "Tạo lớp" }));
+    fireEvent.change(screen.getByLabelText("Tên lớp học"), {
+      target: { value: "Lớp kiểm thử cục bộ" },
+    });
+    fireEvent.submit(screen.getByLabelText("Tên lớp học").closest("form")!);
+    await screen.findByRole("heading", { name: "Lớp kiểm thử cục bộ" });
+    expect(window.location.pathname).toMatch(/^\/classes\/class-/);
+  });
+  it("echoes student chat locally and hides broadcast and moderation controls", async () => {
+    sessionStorage.setItem("mock-role", "student");
+    open("/sessions/live");
+    await screen.findByText(
+      "Các em mở tài liệu tuần 9, phần cân bằng tải nhé.",
+    );
+    expect(screen.queryByText("Thiết lập phát (OBS)")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Xóa" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Tin nhắn cho lớp"), {
+      target: { value: "Em đã hiểu phần cân bằng tải." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Gửi" }));
+    await screen.findByText("Em đã hiểu phần cân bằng tải.");
+    expect(
+      (screen.getByLabelText("Tin nhắn cho lớp") as HTMLTextAreaElement).value,
+    ).toBe("");
+    expect(
+      screen.getByText("Giáo viên", { selector: ".role-tag" }),
+    ).toBeDefined();
+  });
+  it("loads masked broadcast settings and applies teacher moderation locally", async () => {
+    open("/sessions/live");
+    await screen.findByText(
+      "Các em mở tài liệu tuần 9, phần cân bằng tải nhé.",
+    );
+    const summary = screen.getByText("Thiết lập phát (OBS)");
+    const details = summary.closest("details")!;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    await screen.findByLabelText("Khóa luồng");
+    expect(screen.getByLabelText("Khóa luồng").getAttribute("type")).toBe(
+      "password",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Hiện" }));
+    expect(screen.getByLabelText("Khóa luồng").getAttribute("type")).toBe(
+      "text",
+    );
+    const message = screen
+      .getByText("Thầy cho em hỏi khi nào hệ thống thêm máy chủ ạ?")
+      .closest("article")!;
+    fireEvent.click(message.querySelector("button")!);
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Thầy cho em hỏi khi nào hệ thống thêm máy chủ ạ?"),
+      ).toBeNull(),
+    );
+  });
+  it("shows READY materials and changes the selected chapter without starting replay", async () => {
+    open("/sessions/ready");
+    await screen.findByRole("heading", { name: "Tóm tắt bài giảng" });
+    await screen.findByText(/Hôm nay chúng ta tìm hiểu kiến trúc ba tầng/);
+    const chapter = screen.getByRole("button", { name: /07:00 Cân bằng tải/ });
+    fireEvent.click(chapter);
+    expect(chapter.getAttribute("aria-current")).toBe("true");
+    expect(document.querySelector("video")).toBeNull();
+    expect(screen.getByText("Bản xem lại sẽ có ở giai đoạn 2")).toBeDefined();
+  });
+});
