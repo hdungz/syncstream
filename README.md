@@ -12,7 +12,7 @@ Tài liệu thiết kế:
 
 | Thư mục | Nội dung |
 |---|---|
-| `infra/` | Terraform cho hạ tầng tĩnh (VPC, NAT, RDS, ALB, ECS, S3, CloudFront, Cognito, EventBridge, Step Functions, IAM) |
+| `infra/` | AWS CDK (Python) cho hạ tầng tĩnh (VPC, NAT, RDS, ALB, ECS, S3, CloudFront, Cognito, EventBridge, Step Functions, IAM) |
 | `backend/` | API chạy trên ECS Fargate sau ALB nội bộ |
 | `pipeline/lambdas/` | Các Lambda của pipeline hậu kỳ (dispatcher, transcribe-step, summarize, publish, status-sync, reconciler, ask) |
 | `pipeline/ffmpeg/` | Image FFmpeg cho bước tách âm thanh |
@@ -22,9 +22,10 @@ Tài liệu thiết kế:
 
 ## Môi trường
 
-- Region: `ap-south-1` (Mumbai)
-- Mỗi thành viên dùng tài khoản IAM riêng, không dùng root (S0.02)
-- LLM: Gemini API, key lưu trong Secrets Manager, không commit vào repo
+- Tài khoản AWS `505464394550`, region `ap-south-1` (Mumbai)
+- Mỗi thành viên dùng IAM user riêng, không dùng root. Bắt đầu: [docs/huong-dan-nhom.md](docs/huong-dan-nhom.md)
+- API dev: https://dq0e5fo2btoub.cloudfront.net/api/docs
+- LLM: lúc dev dùng TrollLLM (`gpt-6-luna`), demo final dùng DeepSeek; key lưu trong Secrets Manager, không commit vào repo
 
 ## Cách làm việc
 
