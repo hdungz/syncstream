@@ -12,6 +12,9 @@ Làm qua đêm 06/11/2026 trên nhánh `s1-stage1`. Code backend, dispatcher và
 | `2cecb8b` | S1.07–S1.09 | API tạo kênh IVS + phòng chat theo buổi, stream key, token xem 10 phút, chat token; Lambda `dispatcher` + rule EventBridge + DLQ; stack `Pipeline` có task definition ffmpeg |
 | `c5b978f` | S1.10 | Web React + Vite + TS tiếng Việt: đăng ký/đăng nhập Cognito, lớp, buổi, trang phát (hướng dẫn OBS), xem trực tiếp + chat (giáo viên xóa tin, ngắt kết nối) |
 | `8ec22b6` | Hạ tầng | VPC origin có ID cố định, quyền IAM cho API, API 1–3 task; `scripts/aws-pause.sh`, `scripts/aws-resume.sh` |
+| `4bf120d` | S1.10 | Làm lại giao diện theo sản phẩm thật: thẻ lớp kiểu Google Classroom, danh sách buổi kiểu Canvas/Teams, trang trực tiếp kiểu Twitch (player + cột chat), trang đã xử lý kiểu Khan Academy (mục lục chương bên trái), đăng nhập dạng thẻ đơn giản. Thêm `npm run dev:mock` để xem mọi màn hình bằng dữ liệu mẫu, không cần AWS |
+
+Xem giao diện ở máy: `cd frontend && npm ci && npm run dev:mock`, mở `http://localhost:5173/` (đổi vai trò Giáo viên/Sinh viên ở menu góc phải; trang trực tiếp: `/sessions/live`, đã xử lý: `/sessions/ready`).
 
 S1.01, S1.02 xong từ trước (S1.02 đã kiểm: RDS bắt buộc TLS, kết nối được từ trong VPC bằng TLS 1.3, không TLS bị từ chối, từ internet không vào được).
 
@@ -24,7 +27,7 @@ S1.01, S1.02 xong từ trước (S1.02 đã kiểm: RDS bắt buộc TLS, kết 
 | Dispatcher | 24 test với sự kiện mẫu (trùng, sai thứ tự, ghi hình thứ hai, lỗi) | 24 passed |
 | Dispatcher bundle | Import trong image Lambda Python 3.12 ARM64 | `psycopg` binary aarch64 chạy được |
 | ffmpeg | HLS giả 20 giây → audio | `audio.m4a` 20,03 giây |
-| Web | build, `tsc`, lint, 26 test; xem trang đăng nhập/đăng ký desktop + mobile | Qua, không lỗi console |
+| Web | build, `tsc`, lint, 30 test; xem từng màn hình ở chế độ dữ liệu mẫu, desktop + mobile | Qua, không cuộn ngang trên mobile |
 | Hạ tầng | `cdk synth --all`, `cdk diff --all` | 5 stack synth được; diff ở mục 3 |
 
 **Chưa kiểm được (cần deploy và người thật):** đăng ký/đăng nhập Cognito thật, tạo kênh IVS từ API, phát OBS, xem có token, chat, sự kiện IVS → dispatcher → trạng thái, ffmpeg trên bản ghi thật.
