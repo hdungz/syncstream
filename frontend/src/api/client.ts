@@ -59,6 +59,11 @@ export async function request<
   for (const [key, value] of Object.entries(options.params ?? {})) {
     url = url.replace(`{${key}}`, encodeURIComponent(value));
   }
+  if (import.meta.env.DEV && import.meta.env.VITE_MOCK === "1") {
+    const mock = await import("../mock/fixtures");
+    options.signal?.throwIfAborted();
+    return mock.request(url, method, options.body) as Result<paths[P][M]>;
+  }
   const token = await accessToken();
   const response = await fetch(url, {
     method: method.toUpperCase(),

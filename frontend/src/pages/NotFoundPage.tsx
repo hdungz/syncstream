@@ -6,12 +6,12 @@ export function NotFoundPage() {
     <main className="not-found">
       <Brand />
       <span className="error-code">404</span>
-      <h1>Trang này chưa có trong lớp học.</h1>
+      <h1>Không tìm thấy trang</h1>
       <p className="muted">
-        Liên kết có thể đã thay đổi. Hãy quay lại không gian học tập của bạn.
+        Kiểm tra liên kết hoặc quay lại danh sách lớp học.
       </p>
       <Link className="button" to="/">
-        Về lớp của tôi →
+        Về lớp học
       </Link>
     </main>
   );

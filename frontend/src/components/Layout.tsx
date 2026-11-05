@@ -12,7 +12,7 @@ export function Brand() {
         <i />
         <i />
       </span>
-      Sync<span>Stream</span>
+      <span>SyncStream</span>
     </Link>
   );
 }
@@ -35,48 +35,71 @@ export function ProtectedLayout() {
       setBusy(false);
     }
   }
+  const sessionPage = location.pathname.startsWith("/sessions/");
   return (
     <>
       <a className="skip-link" href="#main-content">
         Đến nội dung chính
       </a>
       <header className="site-header">
-        <div className="header-inner">
-          <Brand />
-          <nav aria-label="Điều hướng chính">
-            <Link className="nav-link" to="/">
-              Lớp của tôi
-            </Link>
-          </nav>
-          <div className="account">
-            <span className="avatar" aria-hidden="true">
-              {auth.user.name.charAt(0).toLocaleUpperCase("vi")}
+        <Brand />
+        <nav className="app-breadcrumb" aria-label="Điều hướng chính">
+          <Link to="/">Lớp học</Link>
+          {location.pathname.startsWith("/classes/") && (
+            <span>/ Chi tiết lớp</span>
+          )}
+          {sessionPage && <span>/ Buổi học</span>}
+        </nav>
+        <div className="account">
+          <span className="avatar" aria-hidden="true">
+            {auth.user.name
+              .split(" ")
+              .slice(-2)
+              .map((part) => part[0])
+              .join("")
+              .toLocaleUpperCase("vi")}
+          </span>
+          <div className="account-info">
+            <strong>{auth.user.name}</strong>
+            <span>
+              {auth.user.role === "teacher" ? "Giáo viên" : "Sinh viên"}
             </span>
-            <div className="account-info">
-              <strong>{auth.user.name}</strong>
-              <span>
-                {auth.user.role === "teacher" ? "Giảng viên" : "Sinh viên"}
-              </span>
-            </div>
-            <button
-              className="text-button"
-              disabled={busy}
-              onClick={() => void logout()}
-            >
-              {busy ? "Đang thoát…" : "Đăng xuất"}
-            </button>
           </div>
+          {import.meta.env.DEV && import.meta.env.VITE_MOCK === "1" && (
+            <label className="account-switch">
+              Xem thử
+              <select
+                aria-label="Vai trò xem thử"
+                value={auth.user.role}
+                onChange={(event) => {
+                  const role =
+                    event.target.value === "teacher" ? "teacher" : "student";
+                  void import("../mock/fixtures").then((mock) =>
+                    mock.switchRole(role),
+                  );
+                }}
+              >
+                <option value="teacher">Giáo viên</option>
+                <option value="student">Sinh viên</option>
+              </select>
+            </label>
+          )}
+          <button
+            className="button ghost compact"
+            disabled={busy}
+            onClick={() => void logout()}
+          >
+            {busy ? "Đang thoát…" : "Đăng xuất"}
+          </button>
         </div>
       </header>
-      <main id="main-content" className="container">
+      <main
+        id="main-content"
+        className={sessionPage ? "session-container" : "container"}
+      >
         <ErrorNotice message={error} />
         <Outlet />
       </main>
-      <footer className="site-footer">
-        <span>SyncStream</span>
-        <span>Kết nối tri thức, tiếp nối bài học.</span>
-        <span>Giờ Việt Nam · UTC+7</span>
-      </footer>
     </>
   );
 }

@@ -33,6 +33,6 @@ describe("session lifecycle", () => {
     expect(vietnamDateToIso("2026-11-06T09:30")).toBe(
       "2026-11-06T02:30:00.000Z",
     );
-    expect(dateTime("2026-11-06T02:30:00Z")).toContain("09:30");
+    expect(dateTime("2026-11-06T02:30:00Z")).toBe("06/11/2026, 09:30");
   });
 });

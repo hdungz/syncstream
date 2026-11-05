@@ -73,7 +73,7 @@ export function ChatPanel({
               : "Mất kết nối"}
         </span>
       </div>
-      <div className="chat-note">Cùng trao đổi, cùng hiểu bài hơn.</div>
+
       <ErrorNotice message={chat.error || error} />
       {notice && (
         <p className="small notice success" role="status">
@@ -101,9 +101,7 @@ export function ChatPanel({
       >
         {chat.messages.length === 0 && (
           <div className="chat-empty">
-            <span aria-hidden="true">☏</span>
-            <p>Cuộc trò chuyện bắt đầu từ bạn.</p>
-            <small>Tin nhắn mới sẽ xuất hiện tại đây.</small>
+            <p>Chưa có tin nhắn. Gửi tin nhắn để trao đổi với lớp.</p>
           </div>
         )}
         {chat.messages.map((message) => (
@@ -115,6 +113,10 @@ export function ChatPanel({
               <strong>
                 {message.sender.attributes?.displayName || "Thành viên"}
               </strong>
+              {(message.sender.attributes?.role === "teacher" ||
+                (teacher && message.sender.userId === userId)) && (
+                <span className="role-tag">Giáo viên</span>
+              )}
               <time dateTime={message.sendTime.toISOString()}>
                 {clockTime(message.sendTime)}
               </time>
@@ -166,7 +168,7 @@ export function ChatPanel({
           onChange={(event) => setContent(event.target.value)}
           maxLength={500}
           rows={2}
-          placeholder={connected ? "Chia sẻ với lớp…" : "Đang chờ kết nối…"}
+          placeholder={connected ? "Nhập tin nhắn…" : "Đang chờ kết nối…"}
           disabled={
             !connected || busy || !chat.capabilities.includes("SEND_MESSAGE")
           }
@@ -184,7 +186,7 @@ export function ChatPanel({
               !chat.capabilities.includes("SEND_MESSAGE")
             }
           >
-            {busy ? "Đang gửi…" : "Gửi ↑"}
+            {busy ? "Đang gửi…" : "Gửi"}
           </button>
         </div>
       </form>

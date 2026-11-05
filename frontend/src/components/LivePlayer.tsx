@@ -65,7 +65,12 @@ function IvsVideo({ url }: { url: string }) {
           playsInline
           aria-label="Bài giảng trực tiếp"
         />
-        <span className="video-live-label">● TRỰC TIẾP</span>
+        {error && (
+          <div className="video-fallback" role="status">
+            <p>Chưa có hình ảnh trực tiếp.</p>
+            <small>Trình phát chưa thể mở luồng video.</small>
+          </div>
+        )}
       </div>
       <ErrorNotice message={error} retry={() => setRevision((n) => n + 1)} />
       <p className="player-hint">
