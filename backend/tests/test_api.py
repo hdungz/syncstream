@@ -3,17 +3,13 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app import store
 from app.main import app
+
+pytestmark = pytest.mark.usefixtures("fresh_database")
 
 client = TestClient(app)
 T = {"X-Debug-Role": "teacher"}
 S = {"X-Debug-Role": "student"}
-
-
-@pytest.fixture(autouse=True)
-def fresh_store():
-    store.seed()
 
 
 def first_class(h):
@@ -83,3 +79,35 @@ def test_search_and_ask():
     assert ok["grounded"] and ok["citations"]
     no = client.post(f"/api/sessions/{s['id']}/ask", json={"question": "kubernetes helm chart"}, headers=S).json()
     assert no == {"grounded": False, "answer": None, "citations": []}
+
+
+def test_search_vietnamese_without_diacritics():
+    cid = first_class(S)["id"]
+    response = client.get(f"/api/classes/{cid}/search", params={"q": "tu dong"}, headers=S)
+    assert response.status_code == 200
+    hits = response.json()["hits"]
+    assert hits and "tự động" in hits[0]["snippet"]
+    assert hits[0]["chunk_no"] == 0 and hits[0]["rank"] > 0
+
+
+def test_search_scoped_to_class():
+    c = client.post("/api/classes", json={"name": "Lớp riêng"}, headers=T).json()
+    response = client.get(f"/api/classes/{c['id']}/search", params={"q": "target tracking"}, headers=T)
+    assert response.json()["hits"] == []
+
+
+def test_session_creation_persists_and_join_is_idempotent():
+    teacher = {"X-Debug-Role": "teacher", "X-Debug-User": "teacher-sub"}
+    student = {"X-Debug-Role": "student", "X-Debug-User": "student-sub"}
+    c = client.post("/api/classes", json={"name": "Lớp bền vững"}, headers=teacher).json()
+    for _ in range(2):
+        joined = client.post("/api/classes/join", json={"join_code": c["join_code"]}, headers=student)
+        assert joined.status_code == 200
+    response = client.post(f"/api/classes/{c['id']}/sessions", headers=teacher,
+                           json={"title": "Buổi mới", "scheduled_at": "2026-11-20T09:00:00Z"})
+    assert response.status_code == 201
+    detail = client.get(f"/api/sessions/{response.json()['id']}", headers=student)
+    assert detail.status_code == 200 and detail.json()["title"] == "Buổi mới"
+    assert detail.json()["status"]["session_status"] == "SCHEDULED"
+    outsider = {"X-Debug-User": "outsider-sub"}
+    assert client.get(f"/api/sessions/{response.json()['id']}", headers=outsider).status_code == 404
