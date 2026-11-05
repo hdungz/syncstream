@@ -1,0 +1,119 @@
+"""API của SyncStream (tài liệu kiến trúc mục 4, quyết định 11; mục 6).
+
+Người dùng → CloudFront (HTTPS) → VPC origin → ALB nội bộ (subnet app) → ECS Fargate (FastAPI, ARM64).
+ALB không có IP công khai; chỉ CloudFront vào được, qua prefix list origin-facing của CloudFront.
+"""
+
+import aws_cdk as cdk
+from aws_cdk import aws_cloudfront as cf
+from aws_cdk import aws_cloudfront_origins as origins
+from aws_cdk import aws_cognito as cognito
+from aws_cdk import aws_ec2 as ec2
+from aws_cdk import aws_ecs as ecs
+from aws_cdk import aws_elasticloadbalancingv2 as elbv2
+from aws_cdk import aws_logs as logs
+from aws_cdk import aws_rds as rds
+from aws_cdk import aws_s3 as s3
+from aws_cdk.aws_ecr_assets import Platform
+from constructs import Construct
+
+BACKEND_DIR = "../backend"
+
+
+class AppStack(cdk.Stack):
+    def __init__(self, scope: Construct, construct_id: str, *, vpc: ec2.IVpc, app_sg: ec2.ISecurityGroup,
+                 db: rds.DatabaseInstance, recordings: s3.IBucket, user_pool: cognito.IUserPool,
+                 web_client: cognito.IUserPoolClient, **kwargs) -> None:
+        super().__init__(scope, construct_id, **kwargs)
+
+        self.cluster = ecs.Cluster(self, "Cluster", vpc=vpc, cluster_name="syncstream-dev")
+
+        # AppSg thuộc stack mạng. Nạp lại ở dạng immutable để CDK không tự thêm rule vào stack mạng
+        # (gây vòng phụ thuộc Network <-> App); rule cần thiết khai báo tường minh trong stack này.
+        app_sg = ec2.SecurityGroup.from_security_group_id(self, "AppSgRef", app_sg.security_group_id, mutable=False)
+
+        # --- ALB nội bộ, chỉ nhận từ CloudFront ---
+        alb_sg = ec2.SecurityGroup(self, "AlbSg", vpc=vpc, description="SyncStream ALB: chi nhan tu CloudFront", allow_all_outbound=False)
+        cf_prefix = ec2.PrefixList.from_lookup(self, "CfOriginFacing", prefix_list_name="com.amazonaws.global.cloudfront.origin-facing")
+        alb_sg.add_ingress_rule(ec2.Peer.prefix_list(cf_prefix.prefix_list_id), ec2.Port.tcp(80), "CloudFront VPC origin")
+        alb_sg.add_egress_rule(app_sg, ec2.Port.tcp(8000), "Toi API task")
+        ec2.CfnSecurityGroupIngress(self, "AppFromAlb", group_id=app_sg.security_group_id, ip_protocol="tcp",
+                                    from_port=8000, to_port=8000, source_security_group_id=alb_sg.security_group_id,
+                                    description="API task nhan tu ALB")
+
+        alb = elbv2.ApplicationLoadBalancer(
+            self, "Alb", vpc=vpc, internet_facing=False, security_group=alb_sg,
+            vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS),
+            idle_timeout=cdk.Duration.seconds(60),
+        )
+
+        # --- API trên Fargate ---
+        task = ecs.FargateTaskDefinition(
+            self, "ApiTask", cpu=256, memory_limit_mib=512,
+            runtime_platform=ecs.RuntimePlatform(cpu_architecture=ecs.CpuArchitecture.ARM64,
+                                                 operating_system_family=ecs.OperatingSystemFamily.LINUX),
+        )
+        task.add_container(
+            "api",
+            image=ecs.ContainerImage.from_asset(BACKEND_DIR, platform=Platform.LINUX_ARM64),
+            port_mappings=[ecs.PortMapping(container_port=8000)],
+            logging=ecs.LogDrivers.aws_logs(stream_prefix="api", log_retention=logs.RetentionDays.ONE_WEEK),
+            environment={
+                "AWS_REGION_NAME": self.region,
+                "DB_HOST": db.db_instance_endpoint_address,
+                "DB_NAME": "syncstream",
+                "RECORDINGS_BUCKET": recordings.bucket_name,
+                "COGNITO_USER_POOL_ID": user_pool.user_pool_id,
+                "COGNITO_CLIENT_ID": web_client.user_pool_client_id,
+            },
+            secrets={
+                "DB_USER": ecs.Secret.from_secrets_manager(db.secret, "username"),
+                "DB_PASSWORD": ecs.Secret.from_secrets_manager(db.secret, "password"),
+            },
+            health_check=ecs.HealthCheck(
+                command=["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')\""],
+                interval=cdk.Duration.seconds(30), timeout=cdk.Duration.seconds(5), retries=3,
+                start_period=cdk.Duration.seconds(20)),
+        )
+        recordings.grant_read(task.task_role)
+
+        self.api = ecs.FargateService(
+            self, "Api", cluster=self.cluster, task_definition=task, service_name="syncstream-api",
+            desired_count=1, security_groups=[app_sg], assign_public_ip=False,
+            vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS),
+            circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
+            min_healthy_percent=100, max_healthy_percent=200,
+            health_check_grace_period=cdk.Duration.seconds(30),
+        )
+        # Target tracking CPU 60% theo thiết kế. Đang để tối đa 1 task vì API còn dùng kho dữ liệu mẫu trong bộ nhớ;
+        # TODO(S1.06): khi nối RDS thì nâng max_capacity lên 3.
+        scaling = self.api.auto_scale_task_count(min_capacity=1, max_capacity=1)
+        scaling.scale_on_cpu_utilization("Cpu60", target_utilization_percent=60,
+                                         scale_in_cooldown=cdk.Duration.seconds(120), scale_out_cooldown=cdk.Duration.seconds(60))
+
+        listener = alb.add_listener("Http", port=80, open=False)
+        listener.add_targets(
+            "Api", port=8000, protocol=elbv2.ApplicationProtocol.HTTP, targets=[self.api],
+            health_check=elbv2.HealthCheck(path="/healthz", healthy_http_codes="200",
+                                           interval=cdk.Duration.seconds(15), healthy_threshold_count=2),
+            deregistration_delay=cdk.Duration.seconds(15),
+        )
+
+        # --- CloudFront: điểm vào HTTPS duy nhất ---
+        self.distribution = cf.Distribution(
+            self, "Cdn",
+            comment="SyncStream dev",
+            price_class=cf.PriceClass.PRICE_CLASS_200,
+            default_behavior=cf.BehaviorOptions(
+                origin=origins.VpcOrigin.with_application_load_balancer(
+                    alb, http_port=80, protocol_policy=cf.OriginProtocolPolicy.HTTP_ONLY,
+                    read_timeout=cdk.Duration.seconds(30)),
+                viewer_protocol_policy=cf.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+                allowed_methods=cf.AllowedMethods.ALLOW_ALL,
+                cache_policy=cf.CachePolicy.CACHING_DISABLED,
+                origin_request_policy=cf.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+            ),
+        )
+
+        cdk.CfnOutput(self, "ApiUrl", value=f"https://{self.distribution.distribution_domain_name}/api/docs")
+        cdk.CfnOutput(self, "DistributionId", value=self.distribution.distribution_id)
