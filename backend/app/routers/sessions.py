@@ -1,9 +1,10 @@
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, status
 
 from ..auth import CurrentUser
+from ..aws import Aws
 from ..db.models import SessionRow
 from ..db.session import Database
 from ..deps import get_session_for, require_class_teacher
@@ -50,36 +51,52 @@ def get_status(session_id: UUID, user: CurrentUser, db: Database) -> Status:
 
 
 @router.get("/{session_id}/broadcast", summary="Địa chỉ ingest và stream key (giáo viên của lớp)")
-def get_broadcast(session_id: UUID, user: CurrentUser, db: Database) -> BroadcastOut:
-    _, role = get_session_for(db, user, session_id)
+def get_broadcast(session_id: UUID, user: CurrentUser, db: Database, aws: Aws) -> BroadcastOut:
+    s, role = get_session_for(db, user, session_id)
     require_class_teacher(role)
-    # TODO(S1.07): đọc ingest endpoint của kênh và stream key (ivs:GetStreamKey).
-    return BroadcastOut(ingest_endpoint="rtmps://example.global-contribute.live-video.net:443/app/",
-                        stream_key="sk_ap-south-1_MOCK")
+    if not s.channel_arn:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Buổi học chưa có kênh phát")
+    try:
+        channel = aws.get_channel(s.channel_arn)
+        key = aws.get_stream_key(s.channel_arn)
+    except Exception:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Không thể lấy thông tin phát trực tiếp") from None
+    return BroadcastOut(ingest_endpoint=f"rtmps://{channel.ingest_endpoint}:443/app/", stream_key=key)
 
 
 @router.get("/{session_id}/playback", summary="URL phát trực tiếp kèm token, hoặc URL xem lại kèm signed cookie")
-def get_playback(session_id: UUID, user: CurrentUser, response: Response, db: Database) -> PlaybackOut:
+def get_playback(session_id: UUID, user: CurrentUser, db: Database, aws: Aws) -> PlaybackOut:
     s, _ = get_session_for(db, user, session_id)
     now = datetime.now(UTC)
     if s.session_status == SessionStatus.LIVE:
-        # TODO(S1.08): ký token ES384 bằng khóa riêng trong Secrets Manager, hạn ngắn.
-        return PlaybackOut(mode="live", url="https://example.live-video.net/api/video/v1/MOCK.m3u8?token=MOCK",
-                           token="MOCK", expires_at=now + timedelta(minutes=10))
+        if not s.channel_arn:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Buổi học chưa có kênh phát")
+        try:
+            channel = aws.get_channel(s.channel_arn)
+            token, expires_at = aws.sign_playback_token(s.channel_arn, 600)
+        except Exception:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Không thể lấy token xem trực tiếp") from None
+        return PlaybackOut(mode="live", url=f"{channel.playback_url}?token={token}",
+                           token=token, expires_at=expires_at)
     if s.recording_status == RecordingStatus.RECORDED:
         # TODO(S2.x): đặt signed cookie CloudFront giới hạn theo thư mục kênh.
-        response.set_cookie("CloudFront-Policy", "MOCK", secure=True, httponly=True, samesite="none")
         return PlaybackOut(mode="replay", url=f"https://example.cloudfront.net/ivs/MOCK/{s.id}/media/hls/master.m3u8",
                            expires_at=now + timedelta(hours=2))
     raise HTTPException(status.HTTP_409_CONFLICT, "Buổi học chưa phát và chưa có bản ghi")
 
 
 @router.post("/{session_id}/chat-token", summary="Token IVS Chat; giáo viên có thêm quyền xóa tin và ngắt kết nối")
-def chat_token(session_id: UUID, user: CurrentUser, db: Database) -> ChatTokenOut:
-    _, role = get_session_for(db, user, session_id)
+def chat_token(session_id: UUID, user: CurrentUser, db: Database, aws: Aws) -> ChatTokenOut:
+    s, role = get_session_for(db, user, session_id)
     caps = ["SEND_MESSAGE"] + (["DELETE_MESSAGE", "DISCONNECT_USER"] if role == Role.TEACHER else [])
-    # TODO(S1.09): ivschat:CreateChatToken với userId = user.id.
-    return ChatTokenOut(token="MOCK", session_expires_at=datetime.now(UTC) + timedelta(hours=3), capabilities=caps)
+    if not s.chat_room_arn:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Buổi học chưa có phòng chat")
+    try:
+        name = aws.display_name(user.username)
+        token, expires_at = aws.create_chat_token(s.chat_room_arn, user.id, name, caps)
+    except Exception:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Không thể lấy token phòng chat") from None
+    return ChatTokenOut(token=token, session_expires_at=expires_at, capabilities=caps)
 
 
 @router.get("/{session_id}/transcript", summary="Các đoạn bản ghi lời có mốc thời gian")

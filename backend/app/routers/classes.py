@@ -1,8 +1,10 @@
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
 from ..auth import CurrentUser, Teacher
+from ..aws import Aws
 from ..db import repo
 from ..db.models import ClassRow, SessionRow
 from ..db.session import Database
@@ -19,6 +21,7 @@ from ..models import (
 )
 
 router = APIRouter(prefix="/classes", tags=["classes"])
+logger = logging.getLogger(__name__)
 
 
 def to_out(c: ClassRow, role: Role) -> ClassOut:
@@ -62,11 +65,27 @@ def list_sessions(class_id: UUID, user: CurrentUser, db: Database) -> list[Sessi
 
 @router.post("/{class_id}/sessions", status_code=status.HTTP_201_CREATED,
              summary="Tạo buổi học, kèm kênh IVS và phòng chat (giáo viên của lớp)")
-def create_session(class_id: UUID, body: SessionCreate, user: CurrentUser, db: Database) -> SessionSummary:
+def create_session(class_id: UUID, body: SessionCreate, user: CurrentUser, db: Database,
+                   aws: Aws) -> SessionSummary:
     _, role = get_class_for(db, user, class_id)
     require_class_teacher(role)
-    # TODO(S1.07): tạo kênh IVS (authorized, LOW, BASIC, recording configuration) và phòng IVS Chat, lưu ARN.
     s = repo.create_session(db, class_id, body)
+    channel_arn = room_arn = None
+    try:
+        channel_arn = aws.create_channel(s.id, class_id).arn
+        room_arn = aws.create_room(s.id, class_id)
+        s.channel_arn, s.chat_room_arn = channel_arn, room_arn
+        db.commit()
+    except Exception:
+        db.rollback()
+        # Attempt both compensations even if one fails. Never log AWS response bodies/secrets.
+        for arn, delete in ((room_arn, aws.delete_room), (channel_arn, aws.delete_channel)):
+            if arn:
+                try:
+                    delete(arn)
+                except Exception:
+                    logger.error("Không thể thu hồi tài nguyên AWS: %s", arn)
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Không thể tạo kênh phát và phòng chat, vui lòng thử lại") from None
     return to_summary(s)
 
 

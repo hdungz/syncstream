@@ -2,15 +2,91 @@ import shutil
 import subprocess
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime
 
+import boto3
 import psycopg
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.db.migrate import migrate
 from app.db.seed import seed
 from app.db.session import get_engine
+from app.aws import AwsGateway, ChannelInfo, get_aws
+from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def no_real_aws(monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Tests must inject fake AWS clients")
+    monkeypatch.setattr(boto3, "client", forbidden)
+
+
+class FakeAws:
+    def __init__(self):
+        self.calls = []
+        self.fail_room = False
+        self.private_key = ec.generate_private_key(ec.SECP384R1())
+        self.signer = AwsGateway()
+        self.signer._clients["secretsmanager"] = self
+
+    def get_secret_value(self, **kwargs):
+        self.calls.append(("get_secret_value", kwargs))
+        return {"SecretString": self.private_key.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ).decode()}
+
+    def create_channel(self, session_id, class_id):
+        self.calls.append(("create_channel", session_id, class_id))
+        return ChannelInfo(f"arn:channel:{session_id}", "https://playback.example/live.m3u8", "ingest.example")
+
+    def get_channel(self, arn):
+        self.calls.append(("get_channel", arn))
+        return ChannelInfo(arn, "https://playback.example/live.m3u8", "ingest.example")
+
+    def delete_channel(self, arn):
+        self.calls.append(("delete_channel", arn))
+
+    def get_stream_key(self, arn):
+        self.calls.append(("get_stream_key", arn))
+        return "local-stream-key"
+
+    def create_room(self, session_id, class_id):
+        self.calls.append(("create_room", session_id, class_id))
+        if self.fail_room:
+            raise RuntimeError("room failed")
+        return f"arn:room:{session_id}"
+
+    def delete_room(self, arn):
+        self.calls.append(("delete_room", arn))
+
+    def sign_playback_token(self, channel_arn, ttl):
+        self.calls.append(("sign_playback_token", channel_arn, ttl))
+        return self.signer.sign_playback_token(channel_arn, ttl)
+
+    def display_name(self, username):
+        self.calls.append(("display_name", username))
+        return "Tên hiển thị"
+
+    def create_chat_token(self, room_arn, user_id, display_name, capabilities):
+        self.calls.append(("create_chat_token", room_arn, user_id, display_name, capabilities))
+        return "local-chat-token", datetime(2030, 1, 1, tzinfo=UTC)
+
+
+@pytest.fixture
+def fake_aws(monkeypatch):
+    monkeypatch.setenv("IVS_PLAYBACK_KEY_SECRET_ID", "local-key")
+    gateway = FakeAws()
+    app.dependency_overrides[get_aws] = lambda: gateway
+    try:
+        yield gateway
+    finally:
+        del app.dependency_overrides[get_aws]
 
 
 def docker(*args: str, timeout: int = 30) -> str:

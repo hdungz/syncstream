@@ -65,7 +65,8 @@ def list_sessions(db: Session, class_id: UUID) -> Sequence[SessionRow]:
 def create_session(db: Session, class_id: UUID, body: SessionCreate) -> SessionRow:
     row = SessionRow(class_id=class_id, title=body.title, scheduled_at=body.scheduled_at)
     db.add(row)
-    db.commit()
+    # The caller commits after provisioning IVS resources; rollback removes this row on failure.
+    db.flush()
     return row
 
 

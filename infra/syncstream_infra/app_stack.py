@@ -13,10 +13,12 @@ from aws_cdk import aws_cognito as cognito
 from aws_cdk import aws_ec2 as ec2
 from aws_cdk import aws_ecs as ecs
 from aws_cdk import aws_elasticloadbalancingv2 as elbv2
+from aws_cdk import aws_iam as iam
 from aws_cdk import aws_logs as logs
 from aws_cdk import aws_rds as rds
 from aws_cdk import aws_s3 as s3
 from aws_cdk import aws_s3_deployment as s3deploy
+from aws_cdk import aws_secretsmanager as secretsmanager
 from aws_cdk.aws_ecr_assets import Platform
 from constructs import Construct
 
@@ -26,7 +28,8 @@ BACKEND_DIR = "../backend"
 class AppStack(cdk.Stack):
     def __init__(self, scope: Construct, construct_id: str, *, vpc: ec2.IVpc, app_sg: ec2.ISecurityGroup,
                  db: rds.DatabaseInstance, recordings: s3.IBucket, user_pool: cognito.IUserPool,
-                 web_client: cognito.IUserPoolClient, **kwargs) -> None:
+                 web_client: cognito.IUserPoolClient, recording_config_arn: str, chat_logging_arn: str,
+                 playback_private_key: secretsmanager.ISecret, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
         self.cluster = ecs.Cluster(self, "Cluster", vpc=vpc, cluster_name="syncstream-dev")
@@ -68,6 +71,10 @@ class AppStack(cdk.Stack):
                 "RECORDINGS_BUCKET": recordings.bucket_name,
                 "COGNITO_USER_POOL_ID": user_pool.user_pool_id,
                 "COGNITO_CLIENT_ID": web_client.user_pool_client_id,
+                "DEBUG_AUTH": "0",
+                "IVS_RECORDING_CONFIG_ARN": recording_config_arn,
+                "IVS_CHAT_LOGGING_CONFIG_ARN": chat_logging_arn,
+                "IVS_PLAYBACK_KEY_SECRET_ID": playback_private_key.secret_arn,
             },
             secrets={
                 "DB_USER": ecs.Secret.from_secrets_manager(db.secret, "username"),
@@ -79,6 +86,17 @@ class AppStack(cdk.Stack):
                 start_period=cdk.Duration.seconds(20)),
         )
         recordings.grant_read(task.task_role)
+        playback_private_key.grant_read(task.task_role)
+        # Tạo và quản lý kênh IVS, phòng chat theo buổi học (S1.07, S1.08); chỉ trong tài khoản và region này.
+        task.task_role.add_to_principal_policy(iam.PolicyStatement(
+            actions=["ivs:CreateChannel", "ivs:DeleteChannel", "ivs:GetChannel", "ivs:ListStreamKeys",
+                     "ivs:GetStreamKey", "ivs:TagResource"],
+            resources=[f"arn:aws:ivs:{self.region}:{self.account}:*"]))
+        task.task_role.add_to_principal_policy(iam.PolicyStatement(
+            actions=["ivschat:CreateRoom", "ivschat:DeleteRoom", "ivschat:CreateChatToken", "ivschat:TagResource"],
+            resources=[f"arn:aws:ivschat:{self.region}:{self.account}:*"]))
+        task.task_role.add_to_principal_policy(iam.PolicyStatement(
+            actions=["cognito-idp:AdminGetUser"], resources=[user_pool.user_pool_arn]))
 
         self.api = ecs.FargateService(
             self, "Api", cluster=self.cluster, task_definition=task, service_name="syncstream-api",
@@ -88,9 +106,8 @@ class AppStack(cdk.Stack):
             min_healthy_percent=100, max_healthy_percent=200,
             health_check_grace_period=cdk.Duration.seconds(30),
         )
-        # Target tracking CPU 60% theo thiết kế. Đang để tối đa 1 task vì API còn dùng kho dữ liệu mẫu trong bộ nhớ;
-        # TODO(S1.06): khi nối RDS thì nâng max_capacity lên 3.
-        scaling = self.api.auto_scale_task_count(min_capacity=1, max_capacity=1)
+        # Target tracking CPU 60%, 1–3 task (NFR-07). Dữ liệu nằm ở RDS nên các task không cần chung bộ nhớ.
+        scaling = self.api.auto_scale_task_count(min_capacity=1, max_capacity=3)
         scaling.scale_on_cpu_utilization("Cpu60", target_utilization_percent=60,
                                          scale_in_cooldown=cdk.Duration.seconds(120), scale_out_cooldown=cdk.Duration.seconds(60))
 

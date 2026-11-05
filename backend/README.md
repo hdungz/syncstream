@@ -1,6 +1,6 @@
 # SyncStream API
 
-FastAPI, SQLAlchemy 2 và PostgreSQL 17, chạy trên ECS Fargate sau ALB nội bộ. Hợp đồng API theo SRS v1.1 mục 6.6. Dữ liệu đã lưu trong PostgreSQL; broadcast, playback và chat vẫn trả dữ liệu mẫu tại các chỗ `TODO(Sx.xx)`.
+FastAPI, SQLAlchemy 2 và PostgreSQL 17, chạy trên ECS Fargate sau ALB nội bộ. Hợp đồng API theo SRS v1.1 mục 6.6. Dữ liệu lưu trong PostgreSQL; tạo buổi học cấp kênh IVS riêng tư và phòng IVS Chat. Broadcast lấy endpoint/stream key từ IVS, playback trực tiếp dùng JWT ES384 hạn 10 phút, chat dùng token IVS Chat hạn phiên 180 phút. Replay vẫn là placeholder giai đoạn 2 và chưa đặt signed cookie CloudFront.
 
 ## Chạy local
 
@@ -43,12 +43,19 @@ Seed tùy chọn tạo lớp **Điện toán đám mây - Nhóm 1**, mã **K7Q2X
 | `DB_USER` | Bắt buộc khi thiếu URL | Tài khoản database |
 | `DB_PASSWORD` | Bắt buộc khi thiếu URL | Mật khẩu thô; bộ dựng URL tự mã hóa ký tự đặc biệt |
 | `DB_SSLMODE` | `require` | TLS cho kết nối dựng từ `DB_*`; giữ `require` khi dùng RDS |
-| `COGNITO_USER_POOL_ID` | Bắt buộc khi xác thực JWT | User pool phát hành token |
+| `COGNITO_USER_POOL_ID` | Bắt buộc khi xác thực JWT hoặc cấp chat token | User pool phát hành token và tra tên người dùng |
 | `COGNITO_CLIENT_ID` | Bắt buộc khi xác thực JWT | App client hợp lệ |
-| `AWS_REGION_NAME` | `ap-south-1` | Vùng của Cognito user pool |
+| `AWS_REGION_NAME` | `ap-south-1` | Vùng của IVS, IVS Chat, Secrets Manager và Cognito |
+| `IVS_RECORDING_CONFIG_ARN` | Bắt buộc khi tạo buổi | Recording configuration gắn với kênh IVS |
+| `IVS_CHAT_LOGGING_CONFIG_ARN` | Bắt buộc khi tạo buổi | Logging configuration gắn với phòng IVS Chat |
+| `IVS_PLAYBACK_KEY_SECRET_ID` | Bắt buộc khi xem trực tiếp | Secrets Manager SecretString là PEM private key EC P-384; public key tương ứng phải đăng ký với IVS |
 | `DEBUG_AUTH` | `0` | Chỉ đặt `1` khi phát triển hoặc kiểm thử |
 
 `DATABASE_URL` cũng chấp nhận tiền tố `postgresql://` (tự dùng driver psycopg 3). Khi tự viết URL, cần URL-encode mật khẩu; khi dùng `DB_PASSWORD`, truyền nguyên văn.
+
+Boto3 lấy credentials từ credential chain mặc định (task role khi chạy ECS); API không tạo hạ tầng IAM hay configuration. `DEBUG_AUTH` chỉ thay xác thực, không thay AWS bằng dữ liệu mẫu: chạy local cần các configuration trên nếu dùng chức năng IVS/chat. Client AWS tạo lười và dùng lại trong mỗi process. Khóa ký cache trong bộ nhớ đến khi process khởi động lại (cần restart khi đổi khóa); tên hiển thị cache tối đa 256 username trong 5 phút, ưu tiên thuộc tính `name`, rồi phần trước `@` của email, rồi `Người dùng`. Tên được tra bằng claim `username` của access token; token cũ thiếu claim này dùng `sub`.
+
+Tạo buổi insert row trong transaction, cấp kênh `ss-{session_id}` và phòng cùng tên với tags `project`, `session_id`, `class_id`, rồi commit ARN. Lỗi cấp tài nguyên hoặc commit trả 502, rollback row và thu hồi tài nguyên đã tạo. Nếu AWS từ chối cả thao tác thu hồi sau retry của SDK, API ghi ARN cần xử lý vào log; không ghi stream key, chat token hay khóa ký. Endpoint broadcast/playback đọc metadata qua `ivs:GetChannel`; thiếu ARN trả 409. Quyền và biến môi trường do người triển khai cấp.
 
 ## Migration
 
@@ -79,6 +86,7 @@ Quyền trên lớp dựa vào bảng `enrollments`: người ngoài lớp nhậ
 | `app/models.py` | Model Pydantic, hợp đồng request/response |
 | `app/routers/` | 13 endpoint theo nhóm `classes`, `sessions` |
 | `app/auth.py` | Access token Cognito và chế độ debug |
+| `app/aws.py` | Gateway AWS có dependency override, client tạo lười, cache tên và khóa ký |
 | `app/deps.py` | Kiểm tra quyền trên lớp và buổi (FR-02) |
 | `app/db/models.py` | Typed ORM, tách biệt model API |
 | `app/db/config.py`, `app/db/session.py` | URL, engine và dependency session theo request |
@@ -101,4 +109,4 @@ Giữ nguyên đường dẫn, request và response. Spec hiện giữ phần m�
 uv run pytest -q
 ```
 
-Fixture tự chạy `postgres:17` trên cổng host ngẫu nhiên, chờ sẵn sàng, chạy migration, truncate và seed trước mỗi test API/database rồi xóa container khi xong. Không dùng database phát triển. Nếu Docker không truy cập được, các test cần PostgreSQL được đánh dấu skip; test JWT dùng khóa RSA local và JWKS client đã monkeypatch, không gọi mạng hay AWS.
+Fixture tự chạy `postgres:17` trên cổng host ngẫu nhiên, chờ sẵn sàng, chạy migration, truncate và seed trước mỗi test API/database rồi xóa container khi xong. Không dùng database phát triển. Nếu Docker không truy cập được, các test cần PostgreSQL được đánh dấu skip. Test route override `app.aws.get_aws` bằng gateway giả có ghi nhận lời gọi; test gateway dùng client giả kiểm tra tên/tags/tham số AWS và cache. Test JWT dùng khóa RSA/P-384 local; mọi test chặn tạo boto3 client thật, không gọi mạng hay AWS.

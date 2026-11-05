@@ -29,6 +29,7 @@ DebugRole = Annotated[str | None, WithJsonSchema({
 class User:
     id: str
     role: Role
+    username: str
 
 
 @lru_cache(maxsize=4)
@@ -51,7 +52,8 @@ def current_user(
             role = Role(x_debug_role or Role.STUDENT)
         except ValueError:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Vai trò không hợp lệ") from None
-        return User(x_debug_user or (DEMO_TEACHER if role == Role.TEACHER else DEMO_STUDENT), role)
+        user_id = x_debug_user or (DEMO_TEACHER if role == Role.TEACHER else DEMO_STUDENT)
+        return User(user_id, role, user_id)
 
     pool = os.getenv("COGNITO_USER_POOL_ID")
     client_id = os.getenv("COGNITO_CLIENT_ID")
@@ -71,7 +73,10 @@ def current_user(
         raise unauthorized() from None
     groups = claims.get("cognito:groups", [])
     role = Role.TEACHER if isinstance(groups, list) and "teacher" in groups else Role.STUDENT
-    return User(claims["sub"], role)
+    username = claims.get("username", claims["sub"])
+    if not isinstance(username, str) or not username:
+        raise unauthorized()
+    return User(claims["sub"], role, username)
 
 
 CurrentUser = Annotated[User, Depends(current_user)]
