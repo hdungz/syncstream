@@ -3,28 +3,27 @@
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from sqlalchemy.orm import Session
 
-from . import store
 from .auth import User
+from .db import repo
+from .db.models import ClassRow, SessionRow
 from .models import Role
 
 
-def get_class_for(user: User, class_id: UUID) -> store.ClassRow:
-    c = store.classes.get(class_id)
+def get_class_for(db: Session, user: User, class_id: UUID) -> tuple[ClassRow, Role]:
+    row = repo.class_for(db, class_id, user.id)
     # Người ngoài lớp nhận 404, không phải 403, để không lộ lớp có tồn tại hay không.
-    if c is None or user.id not in c.members:
+    if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy lớp")
-    return c
+    return row
 
 
-def get_session_for(user: User, session_id: UUID) -> tuple[store.SessionRow, Role]:
-    s = store.sessions.get(session_id)
-    if s is None:
+def get_session_for(db: Session, user: User, session_id: UUID) -> tuple[SessionRow, Role]:
+    row = repo.session_for(db, session_id, user.id)
+    if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy buổi học")
-    c = store.classes[s.class_id]
-    if user.id not in c.members:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy buổi học")
-    return s, c.members[user.id]
+    return row
 
 
 def require_class_teacher(role: Role) -> None:
