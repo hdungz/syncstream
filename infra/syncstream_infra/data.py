@@ -6,9 +6,14 @@
 - Recording configuration của IVS trỏ vào bucket; kênh theo buổi (do backend tạo) dùng chung cấu hình này.
 """
 
+import pathlib
+
 import aws_cdk as cdk
 from aws_cdk import aws_ec2 as ec2
 from aws_cdk import aws_ivs as ivs
+from aws_cdk import aws_ivschat as ivschat
+from aws_cdk import aws_logs as logs
+from aws_cdk import aws_secretsmanager as secretsmanager
 from aws_cdk import aws_rds as rds
 from aws_cdk import aws_s3 as s3
 from constructs import Construct
@@ -67,6 +72,31 @@ class DataStack(cdk.Stack):
             thumbnail_configuration=ivs.CfnRecordingConfiguration.ThumbnailConfigurationProperty(recording_mode="DISABLED"),
         )
 
+        # --- Xem trực tiếp có xác thực (FR-06): cặp khóa ES384 ---
+        # Public key nằm trong repo; private key chỉ ở secret này (đặt giá trị bằng put-secret-value, không qua template).
+        public_key = (pathlib.Path(__file__).parent.parent / "keys" / "ivs-playback-public.pem").read_text()
+        self.playback_key_pair = ivs.CfnPlaybackKeyPair(self, "IvsPlaybackKey", name="syncstream-dev",
+                                                        public_key_material=public_key)
+        self.playback_private_key = secretsmanager.Secret(
+            self, "IvsPlaybackPrivateKey", secret_name="syncstream/dev/ivs-playback",
+            description="Private key ES384 ky token xem IVS (cap voi IvsPlaybackKey)",
+            removal_policy=cdk.RemovalPolicy.DESTROY,
+        )
+
+        # --- Log chat (FR-07): CloudWatch Logs thay cho S3 ---
+        # Ghi log chat vào S3 làm IVS Chat tự sửa bucket policy, xung đột với bucket policy do CDK quản lý.
+        chat_logs = logs.LogGroup(self, "ChatLogs", log_group_name="/syncstream/dev/ivs-chat",
+                                  retention=logs.RetentionDays.ONE_MONTH, removal_policy=cdk.RemovalPolicy.DESTROY)
+        self.chat_logging = ivschat.CfnLoggingConfiguration(
+            self, "ChatLogging", name="syncstream-dev",
+            destination_configuration=ivschat.CfnLoggingConfiguration.DestinationConfigurationProperty(
+                cloud_watch_logs=ivschat.CfnLoggingConfiguration.CloudWatchLogsDestinationConfigurationProperty(
+                    log_group_name=chat_logs.log_group_name)),
+        )
+
+        cdk.CfnOutput(self, "IvsPlaybackKeyArn", value=self.playback_key_pair.attr_arn)
+        cdk.CfnOutput(self, "IvsPlaybackSecretName", value="syncstream/dev/ivs-playback")
+        cdk.CfnOutput(self, "ChatLoggingConfigArn", value=self.chat_logging.attr_arn)
         cdk.CfnOutput(self, "DbEndpoint", value=self.db.db_instance_endpoint_address)
         cdk.CfnOutput(self, "DbSecretName", value="syncstream/dev/db")
         cdk.CfnOutput(self, "RecordingsBucket", value=self.recordings.bucket_name)
