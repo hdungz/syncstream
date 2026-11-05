@@ -1,0 +1,151 @@
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from uuid import uuid4
+
+import boto3
+import jwt
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+from app import aws
+from app.aws import AwsGateway, ChannelInfo
+
+
+class FakeClient:
+    def __init__(self):
+        self.calls = []
+        self.responses = {}
+
+    def __getattr__(self, operation):
+        def call(**kwargs):
+            self.calls.append((operation, kwargs))
+            return self.responses[operation]
+        return call
+
+    def get_paginator(self, operation):
+        assert operation == "list_stream_keys"
+        return SimpleNamespace(paginate=lambda **kwargs: iter([self.list_stream_keys(**kwargs)]))
+
+
+@pytest.fixture
+def gateway(monkeypatch):
+    clients = {name: FakeClient() for name in ("ivs", "ivschat", "secretsmanager", "cognito-idp")}
+    created = []
+
+    def client(name, **kwargs):
+        created.append((name, kwargs))
+        return clients[name]
+
+    monkeypatch.setattr(boto3, "client", client)
+    monkeypatch.setenv("AWS_REGION_NAME", "ap-south-1")
+    monkeypatch.setenv("IVS_RECORDING_CONFIG_ARN", "arn:local:recording")
+    monkeypatch.setenv("IVS_CHAT_LOGGING_CONFIG_ARN", "arn:local:logging")
+    monkeypatch.setenv("IVS_PLAYBACK_KEY_SECRET_ID", "local-playback-key")
+    monkeypatch.setenv("COGNITO_USER_POOL_ID", "local-pool")
+    return AwsGateway(), clients, created
+
+
+def test_provisioning_names_tags_and_client_reuse(gateway):
+    gateway, clients, created = gateway
+    assert created == []
+    sid, cid = uuid4(), uuid4()
+    channel = {"arn": "arn:local:channel", "playbackUrl": "https://playback.example/live.m3u8",
+               "ingestEndpoint": "ingest.example"}
+    clients["ivs"].responses.update(create_channel={"channel": channel}, get_channel={"channel": channel},
+                                    delete_channel={})
+    clients["ivschat"].responses.update(create_room={"arn": "arn:local:room"}, delete_room={})
+    assert gateway.create_channel(sid, cid) == ChannelInfo.from_response(channel)
+    assert gateway.get_channel(channel["arn"]) == ChannelInfo.from_response(channel)
+    assert gateway.create_room(sid, cid) == "arn:local:room"
+    gateway.delete_room("arn:local:room")
+    gateway.delete_channel(channel["arn"])
+    tags = {"project": "syncstream", "session_id": str(sid), "class_id": str(cid)}
+    assert clients["ivs"].calls == [
+        ("create_channel", {"name": f"ss-{sid}", "latencyMode": "LOW", "type": "BASIC", "authorized": True,
+                            "recordingConfigurationArn": "arn:local:recording", "tags": tags}),
+        ("get_channel", {"arn": channel["arn"]}), ("delete_channel", {"arn": channel["arn"]}),
+    ]
+    assert clients["ivschat"].calls == [
+        ("create_room", {"name": f"ss-{sid}", "loggingConfigurationIdentifiers": ["arn:local:logging"],
+                         "tags": tags}), ("delete_room", {"identifier": "arn:local:room"}),
+    ]
+    assert [name for name, _ in created] == ["ivs", "ivschat"]
+    assert all(kwargs["region_name"] == "ap-south-1" for _, kwargs in created)
+
+
+def test_stream_key_list_then_get(gateway):
+    gateway, clients, _ = gateway
+    clients["ivs"].responses.update(list_stream_keys={"streamKeys": [{"arn": "arn:key"}]},
+                                    get_stream_key={"streamKey": {"value": "secret-stream-key"}})
+    assert gateway.get_stream_key("arn:channel") == "secret-stream-key"
+    assert clients["ivs"].calls == [("list_stream_keys", {"channelArn": "arn:channel"}),
+                                    ("get_stream_key", {"arn": "arn:key"})]
+
+
+@pytest.mark.parametrize("teacher", [True, False])
+def test_chat_token_request(gateway, teacher):
+    gateway, clients, _ = gateway
+    expires = datetime(2030, 1, 1, tzinfo=UTC)
+    clients["ivschat"].responses["create_chat_token"] = {"token": "chat-token", "sessionExpirationTime": expires}
+    caps = ["SEND_MESSAGE"] + (["DELETE_MESSAGE", "DISCONNECT_USER"] if teacher else [])
+    assert gateway.create_chat_token("arn:room", "sub", "Tên", caps) == ("chat-token", expires)
+    assert clients["ivschat"].calls == [("create_chat_token", {
+        "roomIdentifier": "arn:room", "userId": "sub", "capabilities": caps, "sessionDurationInMinutes": 180,
+        "attributes": {"displayName": "Tên", "role": "teacher" if teacher else "student"},
+    })]
+
+
+def test_signing_key_cached_and_token_verifies(gateway):
+    gateway, clients, _ = gateway
+    key = ec.generate_private_key(ec.SECP384R1())
+    clients["secretsmanager"].responses["get_secret_value"] = {"SecretString": key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
+    ).decode()}
+    before = datetime.now(UTC).timestamp()
+    for _ in range(2):
+        token, expires = gateway.sign_playback_token("arn:channel", 600)
+        claims = jwt.decode(token, key.public_key(), algorithms=["ES384"])
+        assert claims == {"aws:channel-arn": "arn:channel", "aws:access-control-allow-origin": "*",
+                          "exp": int(expires.timestamp())}
+        assert before + 599 <= claims["exp"] <= datetime.now(UTC).timestamp() + 600
+    assert clients["secretsmanager"].calls == [("get_secret_value", {"SecretId": "local-playback-key"})]
+
+
+def test_wrong_signing_curve_rejected(gateway):
+    gateway, clients, _ = gateway
+    key = ec.generate_private_key(ec.SECP256R1())
+    clients["secretsmanager"].responses["get_secret_value"] = {"SecretString": key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
+    ).decode()}
+    with pytest.raises(ValueError, match="P-384"):
+        gateway.sign_playback_token("arn:channel", 600)
+
+
+@pytest.mark.parametrize(("attributes", "expected"), [
+    ({"name": "Tên người dùng", "email": "mail@example.com"}, "Tên người dùng"),
+    ({"email": "mail@example.com"}, "mail"), ({"name": "  ", "email": "mail@example.com"}, "mail"),
+    ({}, "Người dùng"),
+])
+def test_display_name_fallbacks_and_ttl(gateway, monkeypatch, attributes, expected):
+    gateway, clients, _ = gateway
+    now = [1000.0]
+    monkeypatch.setattr(aws, "monotonic", lambda: now[0])
+    clients["cognito-idp"].responses["admin_get_user"] = {
+        "UserAttributes": [{"Name": k, "Value": v} for k, v in attributes.items()],
+    }
+    assert gateway.display_name("username-claim") == expected
+    assert gateway.display_name("username-claim") == expected
+    assert clients["cognito-idp"].calls == [("admin_get_user", {"UserPoolId": "local-pool", "Username": "username-claim"})]
+    now[0] += 301
+    assert gateway.display_name("username-claim") == expected
+    assert len(clients["cognito-idp"].calls) == 2
+
+
+def test_display_name_cache_bounded(gateway):
+    gateway, clients, _ = gateway
+    clients["cognito-idp"].responses["admin_get_user"] = {"UserAttributes": []}
+    for i in range(257):
+        gateway.display_name(f"username-{i}")
+    assert len(gateway._names) == 256
+    assert "username-0" not in gateway._names

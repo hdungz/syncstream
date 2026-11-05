@@ -1,0 +1,141 @@
+from datetime import UTC, datetime
+from uuid import UUID
+
+import jwt
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.auth import DEMO_STUDENT, DEMO_TEACHER
+from app.db.models import SessionRow
+from app.db.seed import DEMO_CLASS, DEMO_SCHEDULED
+from app.db.session import get_engine
+from app.main import app
+
+pytestmark = pytest.mark.usefixtures("fresh_database", "fake_aws")
+client = TestClient(app)
+T = {"X-Debug-Role": "teacher"}
+S = {"X-Debug-Role": "student"}
+
+
+def create_session():
+    return client.post(f"/api/classes/{DEMO_CLASS}/sessions", headers=T,
+                       json={"title": "AWS session", "scheduled_at": "2026-11-20T09:00:00Z"})
+
+
+def provision_seeded_session(**values):
+    with Session(get_engine()) as db, db.begin():
+        row = db.get_one(SessionRow, DEMO_SCHEDULED)
+        row.channel_arn, row.chat_room_arn = "arn:local:channel", "arn:local:room"
+        for name, value in values.items():
+            setattr(row, name, value)
+
+
+def test_create_stores_arns(fake_aws):
+    response = create_session()
+    assert response.status_code == 201
+    session_id = UUID(response.json()["id"])
+    with Session(get_engine()) as db:
+        row = db.get_one(SessionRow, session_id)
+        assert row.channel_arn == f"arn:channel:{session_id}"
+        assert row.chat_room_arn == f"arn:room:{session_id}"
+    assert fake_aws.calls == [("create_channel", session_id, DEMO_CLASS),
+                              ("create_room", session_id, DEMO_CLASS)]
+
+
+def test_room_failure_cleans_channel_and_row(fake_aws):
+    fake_aws.fail_room = True
+    response = create_session()
+    assert response.status_code == 502
+    assert "Không thể tạo" in response.json()["detail"]
+    session_id = fake_aws.calls[0][1]
+    assert fake_aws.calls[-1] == ("delete_channel", f"arn:channel:{session_id}")
+    with Session(get_engine()) as db:
+        assert db.get(SessionRow, session_id) is None
+        assert db.scalar(select(func.count()).select_from(SessionRow)) == 3
+
+
+def test_channel_failure_removes_row(fake_aws, monkeypatch):
+    def fail(session_id, class_id):
+        fake_aws.calls.append(("failed_channel", session_id))
+        raise RuntimeError("channel failed")
+    monkeypatch.setattr(fake_aws, "create_channel", fail)
+    assert create_session().status_code == 502
+    with Session(get_engine()) as db:
+        assert db.get(SessionRow, fake_aws.calls[0][1]) is None
+
+
+def test_commit_failure_deletes_room_and_channel(fake_aws, monkeypatch):
+    def fail_commit(self):
+        raise RuntimeError("commit failed")
+    monkeypatch.setattr(Session, "commit", fail_commit)
+    assert create_session().status_code == 502
+    session_id = fake_aws.calls[0][1]
+    assert fake_aws.calls[-2:] == [("delete_room", f"arn:room:{session_id}"),
+                                  ("delete_channel", f"arn:channel:{session_id}")]
+    with Session(get_engine()) as db:
+        assert db.get(SessionRow, session_id) is None
+
+
+def test_broadcast(fake_aws):
+    provision_seeded_session()
+    url = f"/api/sessions/{DEMO_SCHEDULED}/broadcast"
+    assert client.get(url, headers=S).status_code == 403
+    assert fake_aws.calls == []
+    response = client.get(url, headers=T)
+    assert response.status_code == 200
+    assert response.json() == {"ingest_endpoint": "rtmps://ingest.example:443/app/",
+                               "stream_key": "local-stream-key"}
+    assert fake_aws.calls == [("get_channel", "arn:local:channel"), ("get_stream_key", "arn:local:channel")]
+
+
+def test_broadcast_without_channel(fake_aws):
+    assert client.get(f"/api/sessions/{DEMO_SCHEDULED}/broadcast", headers=T).status_code == 409
+    assert fake_aws.calls == []
+
+
+def test_live_playback_signed_with_p384(fake_aws):
+    provision_seeded_session(session_status="LIVE")
+    before = datetime.now(UTC).timestamp()
+    response = client.get(f"/api/sessions/{DEMO_SCHEDULED}/playback", headers=S)
+    after = datetime.now(UTC).timestamp()
+    assert response.status_code == 200
+    body = response.json()
+    claims = jwt.decode(body["token"], fake_aws.private_key.public_key(), algorithms=["ES384"])
+    assert claims["aws:channel-arn"] == "arn:local:channel"
+    assert claims["aws:access-control-allow-origin"] == "*"
+    assert before + 599 <= claims["exp"] <= after + 600
+    assert datetime.fromisoformat(body["expires_at"].replace("Z", "+00:00")).timestamp() == claims["exp"]
+    assert body["mode"] == "live"
+    assert body["url"] == f"https://playback.example/live.m3u8?token={body['token']}"
+    assert ("sign_playback_token", "arn:local:channel", 600) in fake_aws.calls
+
+
+def test_playback_not_live(fake_aws):
+    assert client.get(f"/api/sessions/{DEMO_SCHEDULED}/playback", headers=S).status_code == 409
+    assert fake_aws.calls == []
+
+
+@pytest.mark.parametrize(("headers", "user_id", "caps"), [
+    (T, DEMO_TEACHER, ["SEND_MESSAGE", "DELETE_MESSAGE", "DISCONNECT_USER"]),
+    (S, DEMO_STUDENT, ["SEND_MESSAGE"]),
+    # Classroom enrollment, rather than the token's global group, determines moderation rights.
+    ({"X-Debug-Role": "teacher", "X-Debug-User": DEMO_STUDENT}, DEMO_STUDENT, ["SEND_MESSAGE"]),
+])
+def test_chat_capabilities_and_display_name(fake_aws, headers, user_id, caps):
+    provision_seeded_session()
+    response = client.post(f"/api/sessions/{DEMO_SCHEDULED}/chat-token", headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {"token": "local-chat-token", "session_expires_at": "2030-01-01T00:00:00Z",
+                               "capabilities": caps}
+    assert fake_aws.calls == [("display_name", user_id),
+                              ("create_chat_token", "arn:local:room", user_id, "Tên hiển thị", caps)]
+
+
+@pytest.mark.parametrize("suffix", ["broadcast", "playback", "chat-token"])
+def test_outsiders_get_404_before_aws(fake_aws, suffix):
+    url = f"/api/sessions/{DEMO_SCHEDULED}/{suffix}"
+    call = client.post if suffix == "chat-token" else client.get
+    assert call(url, headers={"X-Debug-User": "outsider"}).status_code == 404
+    assert fake_aws.calls == []

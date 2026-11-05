@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
-pytestmark = pytest.mark.usefixtures("fresh_database")
+pytestmark = pytest.mark.usefixtures("fresh_database", "fake_aws")
 
 client = TestClient(app)
 T = {"X-Debug-Role": "teacher"}
@@ -53,7 +53,7 @@ def test_ready_session_has_summary_transcript_and_replay():
     assert detail["summary"] and detail["chapters"][0]["start_s"] == 0.0
     assert client.get(f"/api/sessions/{s['id']}/transcript", headers=S).json()["chunks"]
     pb = client.get(f"/api/sessions/{s['id']}/playback", headers=S)
-    assert pb.json()["mode"] == "replay" and "CloudFront-Policy" in pb.headers["set-cookie"]
+    assert pb.json()["mode"] == "replay" and "set-cookie" not in pb.headers
 
 
 def test_processing_session_status_and_transcript_409():
@@ -67,7 +67,7 @@ def test_broadcast_teacher_only():
     cid = first_class(S)["id"]
     s = session_by_title(cid, "serverless")
     assert client.get(f"/api/sessions/{s['id']}/broadcast", headers=S).status_code == 403
-    assert client.get(f"/api/sessions/{s['id']}/broadcast", headers=T).status_code == 200
+    assert client.get(f"/api/sessions/{s['id']}/broadcast", headers=T).status_code == 409
 
 
 def test_search_and_ask():

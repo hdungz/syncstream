@@ -1,0 +1,138 @@
+"""AWS boundary; clients and signing material stay private to this process."""
+
+import os
+from collections import OrderedDict
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from threading import RLock
+from time import monotonic
+from typing import Annotated, Any
+from uuid import UUID
+
+import boto3
+import jwt
+from botocore.config import Config
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from fastapi import Depends
+
+
+@dataclass(frozen=True)
+class ChannelInfo:
+    arn: str
+    playback_url: str
+    ingest_endpoint: str
+
+    @classmethod
+    def from_response(cls, channel: dict) -> "ChannelInfo":
+        return cls(channel["arn"], channel["playbackUrl"], channel["ingestEndpoint"])
+
+
+class AwsGateway:
+    def __init__(self) -> None:
+        self._clients: dict[str, Any] = {}
+        self._lock = RLock()
+        self._playback_key: ec.EllipticCurvePrivateKey | None = None
+        self._names: OrderedDict[str, tuple[float, str]] = OrderedDict()
+
+    def _client(self, service: str) -> Any:
+        # FastAPI sync routes run in threads; serialize lazy client creation.
+        with self._lock:
+            if service not in self._clients:
+                self._clients[service] = boto3.client(
+                    service, region_name=os.getenv("AWS_REGION_NAME", "ap-south-1"),
+                    config=Config(connect_timeout=5, read_timeout=10,
+                                  retries={"mode": "standard", "total_max_attempts": 3}),
+                )
+            return self._clients[service]
+
+    @staticmethod
+    def _tags(session_id: UUID, class_id: UUID) -> dict[str, str]:
+        return {"project": "syncstream", "session_id": str(session_id), "class_id": str(class_id)}
+
+    def create_channel(self, session_id: UUID, class_id: UUID) -> ChannelInfo:
+        result = self._client("ivs").create_channel(
+            name=f"ss-{session_id}", latencyMode="LOW", type="BASIC", authorized=True,
+            recordingConfigurationArn=os.environ["IVS_RECORDING_CONFIG_ARN"],
+            tags=self._tags(session_id, class_id),
+        )
+        return ChannelInfo.from_response(result["channel"])
+
+    def get_channel(self, arn: str) -> ChannelInfo:
+        return ChannelInfo.from_response(self._client("ivs").get_channel(arn=arn)["channel"])
+
+    def delete_channel(self, arn: str) -> None:
+        self._client("ivs").delete_channel(arn=arn)
+
+    def get_stream_key(self, channel_arn: str) -> str:
+        client = self._client("ivs")
+        for page in client.get_paginator("list_stream_keys").paginate(channelArn=channel_arn):
+            for key in page["streamKeys"]:
+                return client.get_stream_key(arn=key["arn"])["streamKey"]["value"]
+        raise RuntimeError("Kênh IVS chưa có stream key")
+
+    def create_room(self, session_id: UUID, class_id: UUID) -> str:
+        result = self._client("ivschat").create_room(
+            name=f"ss-{session_id}",
+            loggingConfigurationIdentifiers=[os.environ["IVS_CHAT_LOGGING_CONFIG_ARN"]],
+            tags=self._tags(session_id, class_id),
+        )
+        return result["arn"]
+
+    def delete_room(self, arn: str) -> None:
+        self._client("ivschat").delete_room(identifier=arn)
+
+    def create_chat_token(self, room_arn: str, user_id: str, display_name: str,
+                          capabilities: list[str]) -> tuple[str, datetime]:
+        result = self._client("ivschat").create_chat_token(
+            roomIdentifier=room_arn, userId=user_id, capabilities=capabilities,
+            sessionDurationInMinutes=180,
+            attributes={"displayName": display_name,
+                        "role": "teacher" if "DELETE_MESSAGE" in capabilities else "student"},
+        )
+        return result["token"], result["sessionExpirationTime"]
+
+    def sign_playback_token(self, channel_arn: str, ttl: int) -> tuple[str, datetime]:
+        with self._lock:
+            if self._playback_key is None:
+                pem = self._client("secretsmanager").get_secret_value(
+                    SecretId=os.environ["IVS_PLAYBACK_KEY_SECRET_ID"],
+                )["SecretString"]
+                key = serialization.load_pem_private_key(pem.encode(), password=None)
+                if not isinstance(key, ec.EllipticCurvePrivateKey) or not isinstance(key.curve, ec.SECP384R1):
+                    raise ValueError("Khóa playback phải là EC P-384")
+                self._playback_key = key
+            key = self._playback_key
+        expires_at = datetime.fromtimestamp(int(datetime.now(UTC).timestamp()) + ttl, UTC)
+        token = jwt.encode({"aws:channel-arn": channel_arn, "aws:access-control-allow-origin": "*",
+                            "exp": expires_at}, key, algorithm="ES384")
+        return token, expires_at
+
+    def display_name(self, username: str) -> str:
+        with self._lock:
+            cached = self._names.get(username)
+            if cached and cached[0] > monotonic():
+                self._names.move_to_end(username)
+                return cached[1]
+        result = self._client("cognito-idp").admin_get_user(
+            UserPoolId=os.environ["COGNITO_USER_POOL_ID"], Username=username,
+        )
+        attributes = {item["Name"]: item["Value"] for item in result["UserAttributes"]}
+        name = (attributes.get("name", "").strip()
+                or attributes.get("email", "").split("@", 1)[0].strip() or "Người dùng")
+        with self._lock:
+            self._names[username] = (monotonic() + 300, name)
+            self._names.move_to_end(username)
+            while len(self._names) > 256:
+                self._names.popitem(last=False)
+        return name
+
+
+_gateway = AwsGateway()
+
+
+def get_aws() -> AwsGateway:
+    return _gateway
+
+
+Aws = Annotated[AwsGateway, Depends(get_aws)]

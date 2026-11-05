@@ -18,6 +18,11 @@ def me(user: auth.CurrentUser) -> dict[str, str]:
     return {"id": user.id, "role": user.role}
 
 
+@app.get("/username")
+def username(user: auth.CurrentUser) -> dict[str, str]:
+    return {"username": user.username}
+
+
 client = TestClient(app)
 ISSUER = "https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_test"
 
@@ -106,3 +111,15 @@ def test_debug_accepts_string_sub(monkeypatch):
     monkeypatch.setenv("DEBUG_AUTH", "1")
     response = client.get("/me", headers={"X-Debug-User": "local-teacher", "X-Debug-Role": "teacher"})
     assert response.json() == {"id": "local-teacher", "role": "teacher"}
+
+
+def test_username_from_access_token(token_factory):
+    token = token_factory(username="cognito-username")
+    response = client.get("/username", headers={"Authorization": f"Bearer {token}"})
+    assert response.json() == {"username": "cognito-username"}
+
+
+def test_debug_username_uses_debug_id(monkeypatch):
+    monkeypatch.setenv("DEBUG_AUTH", "1")
+    response = client.get("/username", headers={"X-Debug-User": "local-teacher"})
+    assert response.json() == {"username": "local-teacher"}
