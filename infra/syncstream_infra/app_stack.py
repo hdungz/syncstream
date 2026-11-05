@@ -142,8 +142,14 @@ class AppStack(cdk.Stack):
                 "  return r;\n"
                 "}\n"),
         )
-        api_origin = origins.VpcOrigin.with_application_load_balancer(
-            alb, http_port=80, protocol_policy=cf.OriginProtocolPolicy.HTTP_ONLY, read_timeout=cdk.Duration.seconds(30))
+        # VPC origin khai báo riêng để ID cố định: sửa cấu hình distribution không làm thay VPC origin (mất ~15 phút).
+        api_vpc_origin = cf.VpcOrigin(
+            self, "ApiVpcOrigin", vpc_origin_name="syncstream-dev-api",
+            endpoint=cf.VpcOriginEndpoint.application_load_balancer(alb),
+            http_port=80, protocol_policy=cf.OriginProtocolPolicy.HTTP_ONLY,
+        )
+        api_origin = origins.VpcOrigin.with_vpc_origin(
+            api_vpc_origin, domain_name=alb.load_balancer_dns_name, read_timeout=cdk.Duration.seconds(30))
         api_behavior = cf.BehaviorOptions(
             origin=api_origin,
             viewer_protocol_policy=cf.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
