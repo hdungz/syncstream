@@ -34,3 +34,4 @@ build/
 
 # Kết quả spike (bản ghi lời, có thể chứa nội dung bài giảng)
 spikes/s0.05/*.json
+scripts/.e2e-state.json
