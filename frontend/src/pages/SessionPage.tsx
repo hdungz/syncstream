@@ -1,0 +1,166 @@
+import { useCallback, useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { api } from "../api/client";
+import type { Model } from "../api/client";
+import { useAuth } from "../hooks/useAuth";
+import { useResource } from "../hooks/useResource";
+import { useSessionStatus } from "../hooks/useSessionStatus";
+import { dateTime, timestamp } from "../lib/format";
+import { BroadcastPanel } from "../components/BroadcastPanel";
+import { ChatPanel } from "../components/ChatPanel";
+import { ErrorNotice, Loading } from "../components/Feedback";
+import { LivePlayer, PlayerPlaceholder } from "../components/LivePlayer";
+import { StatusBadges } from "../components/StatusBadges";
+import { StudyMaterials } from "../components/StudyMaterials";
+
+function LiveClock({ scheduled }: { scheduled: string }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  // The API has no actual broadcast start timestamp; label this scheduled elapsed time.
+  return (
+    <span className="live-clock">
+      <span>TRỰC TIẾP</span>
+      <time title="Thời gian từ lịch bắt đầu">
+        {timestamp(
+          Math.max(0, Math.floor((now - new Date(scheduled).getTime()) / 1000)),
+        )}
+      </time>
+    </span>
+  );
+}
+
+function SessionContent({
+  session,
+  classroom,
+}: {
+  session: Model<"SessionOut">;
+  classroom?: Model<"ClassOut">;
+}) {
+  const { user } = useAuth();
+  const { status, error } = useSessionStatus(session.id, session.status);
+  const teacher = user?.role === "teacher" && classroom?.my_role === "teacher";
+  const ready = status.processing_status === "READY";
+  const info = (
+    <header className="session-info">
+      <h1>{session.title}</h1>
+      <p className="muted">
+        <Link to={`/classes/${session.class_id}`}>
+          {classroom?.name || "Quay lại lớp học"}
+        </Link>
+        <span> · </span>
+        <time dateTime={session.scheduled_at}>
+          {dateTime(session.scheduled_at)}
+        </time>
+      </p>
+      <StatusBadges status={status} />
+    </header>
+  );
+  if (ready)
+    return (
+      <div className="ready-page">
+        <nav className="breadcrumbs" aria-label="Đường dẫn">
+          <Link to="/">Lớp học</Link>
+          <span>/</span>
+          <Link to={`/classes/${session.class_id}`}>
+            {classroom?.name || "Lớp học"}
+          </Link>
+        </nav>
+        {info}
+        <ErrorNotice message={error} />
+        <StudyMaterials sessionId={session.id}>
+          {teacher && <BroadcastPanel sessionId={session.id} />}
+          {user && (
+            <details className="ready-chat">
+              <summary>Trò chuyện</summary>
+              <ChatPanel
+                sessionId={session.id}
+                userId={user.id}
+                teacher={teacher}
+              />
+            </details>
+          )}
+        </StudyMaterials>
+      </div>
+    );
+  return (
+    <div className="watch-grid">
+      <section className="watch-main" aria-label="Bài giảng">
+        <div className="session-player">
+          {status.session_status === "LIVE" ? (
+            <>
+              <LivePlayer sessionId={session.id} />
+              <LiveClock scheduled={session.scheduled_at} />
+            </>
+          ) : (
+            <PlayerPlaceholder
+              title={
+                status.session_status === "ENDED"
+                  ? "Buổi học đã kết thúc"
+                  : "Buổi học chưa bắt đầu"
+              }
+              subtitle={
+                status.recording_status === "RECORDED"
+                  ? "Bản xem lại sẽ có ở giai đoạn 2"
+                  : status.session_status === "ENDED"
+                    ? "Nội dung buổi học sẽ được cập nhật tại đây."
+                    : "Đang chờ giáo viên bắt đầu phát."
+              }
+            />
+          )}
+        </div>
+        {info}
+        <ErrorNotice message={error} />
+        {teacher && <BroadcastPanel sessionId={session.id} />}
+        {status.processing_status === "PROCESSING" && (
+          <p className="notice" role="status">
+            Đang xử lý bài giảng. Tóm tắt, chương và bản ghi lời sẽ xuất hiện
+            khi sẵn sàng.
+          </p>
+        )}
+        {status.processing_status === "FAILED" && (
+          <p className="notice error" role="status">
+            Chưa thể xử lý nội dung bài giảng. Vui lòng liên hệ giáo viên.
+          </p>
+        )}
+        {status.recording_status === "RECORDING_FAILED" && (
+          <p className="notice error" role="status">
+            Ghi hình không thành công. Vui lòng liên hệ giáo viên.
+          </p>
+        )}
+      </section>
+      {user && (
+        <ChatPanel sessionId={session.id} userId={user.id} teacher={teacher} />
+      )}
+    </div>
+  );
+}
+
+export function SessionPage() {
+  const { id = "" } = useParams();
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const [session, classes] = await Promise.all([
+        api.session(id, signal),
+        api.classes(signal),
+      ]);
+      return {
+        session,
+        classroom: classes.find(
+          (classroom) => classroom.id === session.class_id,
+        ),
+      };
+    },
+    [id],
+  );
+  const { data, error, loading, retry } = useResource(load);
+  return (
+    <>
+      <ErrorNotice message={error} retry={retry} />
+      {loading && <Loading>Đang tải buổi học…</Loading>}
+      {data && <SessionContent key={data.session.id} {...data} />}
+    </>
+  );
+}

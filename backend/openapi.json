@@ -13,6 +13,11 @@
         ],
         "summary": "Tạo lớp (giáo viên)",
         "operationId": "create_class_api_classes_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "x-debug-user",
@@ -87,6 +92,11 @@
         ],
         "summary": "Các lớp của tôi",
         "operationId": "my_classes_api_classes_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "x-debug-user",
@@ -157,6 +167,11 @@
         ],
         "summary": "Ghi danh bằng mã lớp (học sinh)",
         "operationId": "join_class_api_classes_join_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "x-debug-user",
@@ -233,6 +248,11 @@
         ],
         "summary": "Danh sách buổi học",
         "operationId": "list_sessions_api_classes__class_id__sessions_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "class_id",
@@ -311,6 +331,11 @@
         ],
         "summary": "Tạo buổi học, kèm kênh IVS và phòng chat (giáo viên của lớp)",
         "operationId": "create_session_api_classes__class_id__sessions_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "class_id",
@@ -397,6 +422,11 @@
         ],
         "summary": "Tìm từ khóa trong bản ghi lời các buổi của lớp (FR-13)",
         "operationId": "search_api_classes__class_id__search_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "class_id",
@@ -484,6 +514,11 @@
         ],
         "summary": "Thông tin buổi, ba trạng thái, tóm tắt, chương",
         "operationId": "get_session_api_sessions__session_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "session_id",
@@ -560,6 +595,11 @@
         ],
         "summary": "Ba trạng thái, dùng cho polling mỗi 3 giây",
         "operationId": "get_status_api_sessions__session_id__status_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "session_id",
@@ -636,6 +676,11 @@
         ],
         "summary": "Địa chỉ ingest và stream key (giáo viên của lớp)",
         "operationId": "get_broadcast_api_sessions__session_id__broadcast_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "session_id",
@@ -712,6 +757,11 @@
         ],
         "summary": "URL phát trực tiếp kèm token, hoặc URL xem lại kèm signed cookie",
         "operationId": "get_playback_api_sessions__session_id__playback_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "session_id",
@@ -788,6 +838,11 @@
         ],
         "summary": "Token IVS Chat; giáo viên có thêm quyền xóa tin và ngắt kết nối",
         "operationId": "chat_token_api_sessions__session_id__chat_token_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "session_id",
@@ -864,6 +919,11 @@
         ],
         "summary": "Các đoạn bản ghi lời có mốc thời gian",
         "operationId": "get_transcript_api_sessions__session_id__transcript_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "session_id",
@@ -940,6 +1000,11 @@
         ],
         "summary": "Ask the Lecture (FR-15)",
         "operationId": "ask_api_sessions__session_id__ask_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "session_id",
@@ -1649,6 +1714,12 @@
           "type"
         ],
         "title": "ValidationError"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "scheme": "bearer"
       }
     }
   }

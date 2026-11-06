@@ -1,0 +1,10 @@
+# The repository ignores media *.ts and .env.* globally; these are source files.
+!*.ts
+!.env.development
+!.env.production
+node_modules/
+dist/
+.env.local
+.env.*.local
+playwright-report/
+test-results/

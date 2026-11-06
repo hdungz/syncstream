@@ -4,6 +4,8 @@ Người dùng → CloudFront (HTTPS) → VPC origin → ALB nội bộ (subnet 
 ALB không có IP công khai; chỉ CloudFront vào được, qua prefix list origin-facing của CloudFront.
 """
 
+import pathlib
+
 import aws_cdk as cdk
 from aws_cdk import aws_cloudfront as cf
 from aws_cdk import aws_cloudfront_origins as origins
@@ -11,9 +13,12 @@ from aws_cdk import aws_cognito as cognito
 from aws_cdk import aws_ec2 as ec2
 from aws_cdk import aws_ecs as ecs
 from aws_cdk import aws_elasticloadbalancingv2 as elbv2
+from aws_cdk import aws_iam as iam
 from aws_cdk import aws_logs as logs
 from aws_cdk import aws_rds as rds
 from aws_cdk import aws_s3 as s3
+from aws_cdk import aws_s3_deployment as s3deploy
+from aws_cdk import aws_secretsmanager as secretsmanager
 from aws_cdk.aws_ecr_assets import Platform
 from constructs import Construct
 
@@ -23,7 +28,8 @@ BACKEND_DIR = "../backend"
 class AppStack(cdk.Stack):
     def __init__(self, scope: Construct, construct_id: str, *, vpc: ec2.IVpc, app_sg: ec2.ISecurityGroup,
                  db: rds.DatabaseInstance, recordings: s3.IBucket, user_pool: cognito.IUserPool,
-                 web_client: cognito.IUserPoolClient, **kwargs) -> None:
+                 web_client: cognito.IUserPoolClient, recording_config_arn: str, chat_logging_arn: str,
+                 playback_private_key: secretsmanager.ISecret, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
         self.cluster = ecs.Cluster(self, "Cluster", vpc=vpc, cluster_name="syncstream-dev")
@@ -65,6 +71,10 @@ class AppStack(cdk.Stack):
                 "RECORDINGS_BUCKET": recordings.bucket_name,
                 "COGNITO_USER_POOL_ID": user_pool.user_pool_id,
                 "COGNITO_CLIENT_ID": web_client.user_pool_client_id,
+                "DEBUG_AUTH": "0",
+                "IVS_RECORDING_CONFIG_ARN": recording_config_arn,
+                "IVS_CHAT_LOGGING_CONFIG_ARN": chat_logging_arn,
+                "IVS_PLAYBACK_KEY_SECRET_ID": playback_private_key.secret_arn,
             },
             secrets={
                 "DB_USER": ecs.Secret.from_secrets_manager(db.secret, "username"),
@@ -76,6 +86,17 @@ class AppStack(cdk.Stack):
                 start_period=cdk.Duration.seconds(20)),
         )
         recordings.grant_read(task.task_role)
+        playback_private_key.grant_read(task.task_role)
+        # Tạo và quản lý kênh IVS, phòng chat theo buổi học (S1.07, S1.08); chỉ trong tài khoản và region này.
+        task.task_role.add_to_principal_policy(iam.PolicyStatement(
+            actions=["ivs:CreateChannel", "ivs:DeleteChannel", "ivs:GetChannel", "ivs:ListStreamKeys",
+                     "ivs:GetStreamKey", "ivs:TagResource"],
+            resources=[f"arn:aws:ivs:{self.region}:{self.account}:*"]))
+        task.task_role.add_to_principal_policy(iam.PolicyStatement(
+            actions=["ivschat:CreateRoom", "ivschat:DeleteRoom", "ivschat:CreateChatToken", "ivschat:TagResource"],
+            resources=[f"arn:aws:ivschat:{self.region}:{self.account}:*"]))
+        task.task_role.add_to_principal_policy(iam.PolicyStatement(
+            actions=["cognito-idp:AdminGetUser"], resources=[user_pool.user_pool_arn]))
 
         self.api = ecs.FargateService(
             self, "Api", cluster=self.cluster, task_definition=task, service_name="syncstream-api",
@@ -85,9 +106,8 @@ class AppStack(cdk.Stack):
             min_healthy_percent=100, max_healthy_percent=200,
             health_check_grace_period=cdk.Duration.seconds(30),
         )
-        # Target tracking CPU 60% theo thiết kế. Đang để tối đa 1 task vì API còn dùng kho dữ liệu mẫu trong bộ nhớ;
-        # TODO(S1.06): khi nối RDS thì nâng max_capacity lên 3.
-        scaling = self.api.auto_scale_task_count(min_capacity=1, max_capacity=1)
+        # Target tracking CPU 60%, 1–3 task (NFR-07). Dữ liệu nằm ở RDS nên các task không cần chung bộ nhớ.
+        scaling = self.api.auto_scale_task_count(min_capacity=1, max_capacity=3)
         scaling.scale_on_cpu_utilization("Cpu60", target_utilization_percent=60,
                                          scale_in_cooldown=cdk.Duration.seconds(120), scale_out_cooldown=cdk.Duration.seconds(60))
 
@@ -99,21 +119,74 @@ class AppStack(cdk.Stack):
             deregistration_delay=cdk.Duration.seconds(15),
         )
 
-        # --- CloudFront: điểm vào HTTPS duy nhất ---
+        # --- Web tĩnh (React build) trong bucket riêng tư, CloudFront đọc qua OAC ---
+        web_bucket = s3.Bucket(
+            self, "Web",
+            bucket_name=f"syncstream-web-{self.account}",
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            enforce_ssl=True,
+            object_ownership=s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+            removal_policy=cdk.RemovalPolicy.DESTROY,
+            auto_delete_objects=True,
+        )
+        # SPA: đường dẫn không có phần mở rộng (vd. /sessions/abc) trả index.html để React Router xử lý.
+        spa_rewrite = cf.Function(
+            self, "SpaRewrite",
+            runtime=cf.FunctionRuntime.JS_2_0,
+            comment="SyncStream: rewrite SPA routes to /index.html",
+            code=cf.FunctionCode.from_inline(
+                "function handler(event) {\n"
+                "  var r = event.request;\n"
+                "  if (r.uri.indexOf('.') === -1) { r.uri = '/index.html'; }\n"
+                "  return r;\n"
+                "}\n"),
+        )
+        # VPC origin khai báo riêng để ID cố định: sửa cấu hình distribution không làm thay VPC origin (mất ~15 phút).
+        api_vpc_origin = cf.VpcOrigin(
+            self, "ApiVpcOrigin", vpc_origin_name="syncstream-dev-api",
+            endpoint=cf.VpcOriginEndpoint.application_load_balancer(alb),
+            http_port=80, protocol_policy=cf.OriginProtocolPolicy.HTTP_ONLY,
+        )
+        api_origin = origins.VpcOrigin.with_vpc_origin(
+            api_vpc_origin, domain_name=alb.load_balancer_dns_name, read_timeout=cdk.Duration.seconds(30))
+        api_behavior = cf.BehaviorOptions(
+            origin=api_origin,
+            viewer_protocol_policy=cf.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+            allowed_methods=cf.AllowedMethods.ALLOW_ALL,
+            cache_policy=cf.CachePolicy.CACHING_DISABLED,
+            origin_request_policy=cf.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+        )
+
+        # --- CloudFront: điểm vào HTTPS duy nhất. /api/* → ALB, còn lại → web ---
         self.distribution = cf.Distribution(
             self, "Cdn",
             comment="SyncStream dev",
             price_class=cf.PriceClass.PRICE_CLASS_200,
+            default_root_object="index.html",
             default_behavior=cf.BehaviorOptions(
-                origin=origins.VpcOrigin.with_application_load_balancer(
-                    alb, http_port=80, protocol_policy=cf.OriginProtocolPolicy.HTTP_ONLY,
-                    read_timeout=cdk.Duration.seconds(30)),
+                origin=origins.S3BucketOrigin.with_origin_access_control(web_bucket),
                 viewer_protocol_policy=cf.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
-                allowed_methods=cf.AllowedMethods.ALLOW_ALL,
-                cache_policy=cf.CachePolicy.CACHING_DISABLED,
-                origin_request_policy=cf.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+                cache_policy=cf.CachePolicy.CACHING_OPTIMIZED,
+                function_associations=[cf.FunctionAssociation(
+                    function=spa_rewrite, event_type=cf.FunctionEventType.VIEWER_REQUEST)],
             ),
+            additional_behaviors={"/api/*": api_behavior, "/healthz": api_behavior},
         )
+
+        # Chỉ deploy web khi đã build (`npm run build` trong frontend/); chưa build thì bỏ qua.
+        web_dist = pathlib.Path(__file__).resolve().parents[2] / "frontend" / "dist"
+        if (web_dist / "index.html").exists():
+            s3deploy.BucketDeployment(
+                self, "WebDeploy",
+                destination_bucket=web_bucket,
+                sources=[s3deploy.Source.asset(str(web_dist))],
+                distribution=self.distribution,
+                distribution_paths=["/*"],
+                memory_limit=512,
+            )
+
+        cdk.CfnOutput(self, "WebUrl", value=f"https://{self.distribution.distribution_domain_name}/")
 
         cdk.CfnOutput(self, "ApiUrl", value=f"https://{self.distribution.distribution_domain_name}/api/docs")
         cdk.CfnOutput(self, "DistributionId", value=self.distribution.distribution_id)
