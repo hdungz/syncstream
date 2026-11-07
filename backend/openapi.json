@@ -750,6 +750,87 @@
         }
       }
     },
+    "/api/sessions/{session_id}/end": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Giáo viên kết thúc buổi học; rớt mạng không tự kết thúc buổi",
+        "operationId": "end_session_api_sessions__session_id__end_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "x-debug-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Debug-User"
+            }
+          },
+          {
+            "name": "x-debug-role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Role"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Debug-Role"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/sessions/{session_id}/playback": {
       "get": {
         "tags": [
@@ -1609,6 +1690,25 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "live_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live At",
+            "description": "Lần đầu IVS báo bắt đầu phát; đồng hồ trực tiếp đếm từ đây"
+          },
+          "stream_online": {
+            "type": "boolean",
+            "title": "Stream Online",
+            "description": "OBS đang có tín hiệu; false khi rớt mạng mà buổi vẫn LIVE",
+            "default": false
           }
         },
         "type": "object",

@@ -1262,3 +1262,59 @@ dialog::backdrop {
   border-left: 0;
   border-top: 1px solid var(--border);
 }
+
+/* Trình phát trực tiếp: chỉ phát/tạm dừng, âm lượng, toàn màn hình; không có thanh tua. */
+.live-controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 24px 12px 10px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.65));
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.video-frame:hover .live-controls,
+.video-frame:focus-within .live-controls {
+  opacity: 1;
+}
+.live-controls button {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.live-controls button:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+.live-controls button:focus-visible,
+.live-controls input:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.live-controls input[type="range"] {
+  width: 90px;
+  accent-color: #fff;
+}
+.live-controls-spacer {
+  flex: 1;
+}
+.video-frame:fullscreen {
+  border-radius: 0;
+}
+@media (hover: none) {
+  .live-controls {
+    opacity: 1;
+  }
+}
+.session-actions {
+  margin-top: 12px;
+}

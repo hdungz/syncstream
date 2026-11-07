@@ -8,6 +8,8 @@ Tài liệu thiết kế:
 - [Kiến trúc v1.1](https://claude.ai/artifact/SV1XrmugMcV5XDbmnDrYQ6)
 - [Kế hoạch công việc](https://docs.google.com/spreadsheets/d/1LvZ3oP9mpBPDdcD6uh6Mz-km1MF-DNlCgU6LErb3v5U/edit)
 
+Bản markdown của SRS và Kiến trúc nằm trong `docs/` (xuất từ hai tài liệu trên, cập nhật 07/11/2026) để AI agent đọc; sửa ở bản gốc rồi xuất lại. Quy tắc cho agent: `AGENTS.md`.
+
 ## Cấu trúc
 
 | Thư mục | Nội dung |

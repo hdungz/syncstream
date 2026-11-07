@@ -89,8 +89,9 @@ class AppStack(cdk.Stack):
         playback_private_key.grant_read(task.task_role)
         # Tạo và quản lý kênh IVS, phòng chat theo buổi học (S1.07, S1.08); chỉ trong tài khoản và region này.
         task.task_role.add_to_principal_policy(iam.PolicyStatement(
+            # StopStream, DeleteStreamKey: giáo viên kết thúc buổi thì ngắt luồng và khóa không cho phát lại.
             actions=["ivs:CreateChannel", "ivs:DeleteChannel", "ivs:GetChannel", "ivs:ListStreamKeys",
-                     "ivs:GetStreamKey", "ivs:TagResource"],
+                     "ivs:GetStreamKey", "ivs:TagResource", "ivs:StopStream", "ivs:DeleteStreamKey"],
             resources=[f"arn:aws:ivs:{self.region}:{self.account}:*"]))
         task.task_role.add_to_principal_policy(iam.PolicyStatement(
             actions=["ivschat:CreateRoom", "ivschat:DeleteRoom", "ivschat:CreateChatToken", "ivschat:TagResource"],

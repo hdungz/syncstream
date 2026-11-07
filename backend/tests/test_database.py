@@ -18,7 +18,7 @@ def test_migration_idempotent(fresh_database):
     migrate()
     migrate()
     with get_engine().connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0001_initial"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0002_recordings_stream_online"
         assert connection.scalar(select(func.count()).select_from(SessionRow)) == 3
 
 

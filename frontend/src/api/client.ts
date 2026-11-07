@@ -125,6 +125,10 @@ export const api = {
       params: { session_id: id },
       signal,
     }),
+  endSession: (id: string) =>
+    request("/api/sessions/{session_id}/end", "post", {
+      params: { session_id: id },
+    }),
   playback: (id: string, signal?: AbortSignal) =>
     request("/api/sessions/{session_id}/playback", "get", {
       params: { session_id: id },

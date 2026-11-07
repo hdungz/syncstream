@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -5,6 +6,7 @@ from fastapi import APIRouter, HTTPException, status
 
 from ..auth import CurrentUser
 from ..aws import Aws
+from ..db import repo
 from ..db.models import SessionRow
 from ..db.session import Database
 from ..deps import get_session_for, require_class_teacher
@@ -27,11 +29,13 @@ from ..models import (
 )
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
+logger = logging.getLogger(__name__)
 
 
 def status_of(s: SessionRow) -> Status:
     return Status(session_status=s.session_status, recording_status=s.recording_status,
-                  processing_status=s.processing_status, updated_at=s.updated_at)
+                  processing_status=s.processing_status, updated_at=s.updated_at,
+                  live_at=s.live_at, stream_online=s.stream_online)
 
 
 @router.get("/{session_id}", summary="Thông tin buổi, ba trạng thái, tóm tắt, chương")
@@ -56,12 +60,29 @@ def get_broadcast(session_id: UUID, user: CurrentUser, db: Database, aws: Aws) -
     require_class_teacher(role)
     if not s.channel_arn:
         raise HTTPException(status.HTTP_409_CONFLICT, "Buổi học chưa có kênh phát")
+    if s.session_status == SessionStatus.ENDED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Buổi học đã kết thúc")
     try:
         channel = aws.get_channel(s.channel_arn)
         key = aws.get_stream_key(s.channel_arn)
     except Exception:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Không thể lấy thông tin phát trực tiếp") from None
     return BroadcastOut(ingest_endpoint=f"rtmps://{channel.ingest_endpoint}:443/app/", stream_key=key)
+
+
+@router.post("/{session_id}/end", summary="Giáo viên kết thúc buổi học; rớt mạng không tự kết thúc buổi")
+def end_session(session_id: UUID, user: CurrentUser, db: Database, aws: Aws) -> Status:
+    s, role = get_session_for(db, user, session_id)
+    require_class_teacher(role)
+    repo.end_session(db, s.id)
+    db.refresh(s)
+    if s.channel_arn:
+        try:
+            aws.end_broadcast(s.channel_arn)
+        except Exception:
+            # Buổi đã ENDED trong DB; luồng còn sót sẽ bị bỏ qua vì dispatcher không mở lại buổi.
+            logger.exception("Không ngắt được luồng IVS của buổi %s", s.id)
+    return status_of(s)
 
 
 @router.get("/{session_id}/playback", summary="URL phát trực tiếp kèm token, hoặc URL xem lại kèm signed cookie")

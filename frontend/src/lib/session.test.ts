@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isFinalStatus } from "../hooks/useSessionStatus";
-import { dateTime, vietnamDateToIso } from "./format";
+import { dateTime, timestamp, vietnamDateToIso } from "./format";
 import type { Model } from "../api/client";
 
 const base: Model<"Status"> = {
@@ -8,6 +8,7 @@ const base: Model<"Status"> = {
   recording_status: "RECORDED",
   processing_status: "READY",
   updated_at: "2026-11-06T00:00:00Z",
+  stream_online: false,
 };
 
 describe("session lifecycle", () => {
@@ -34,5 +35,11 @@ describe("session lifecycle", () => {
       "2026-11-06T02:30:00.000Z",
     );
     expect(dateTime("2026-11-06T02:30:00Z")).toBe("06/11/2026, 09:30");
+  });
+  it("formats elapsed time with hours instead of growing minutes", () => {
+    expect(timestamp(65)).toBe("01:05");
+    expect(timestamp(3599)).toBe("59:59");
+    expect(timestamp(3600)).toBe("1:00:00");
+    expect(timestamp(75570)).toBe("20:59:30");
   });
 });

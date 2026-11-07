@@ -68,6 +68,8 @@ class Status(BaseModel):
     recording_status: RecordingStatus
     processing_status: ProcessingStatus
     updated_at: datetime
+    live_at: datetime | None = Field(None, description="Lần đầu IVS báo bắt đầu phát; đồng hồ trực tiếp đếm từ đây")
+    stream_online: bool = Field(False, description="OBS đang có tín hiệu; false khi rớt mạng mà buổi vẫn LIVE")
 
 
 class Chapter(BaseModel):

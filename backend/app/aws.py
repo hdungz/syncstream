@@ -71,6 +71,17 @@ class AwsGateway:
                 return client.get_stream_key(arn=key["arn"])["streamKey"]["value"]
         raise RuntimeError("Kênh IVS chưa có stream key")
 
+    def end_broadcast(self, channel_arn: str) -> None:
+        """Ngắt luồng đang phát và xóa stream key, để OBS không phát lại vào buổi đã kết thúc."""
+        client = self._client("ivs")
+        try:
+            client.stop_stream(channelArn=channel_arn)
+        except client.exceptions.ChannelNotBroadcasting:
+            pass
+        for page in client.get_paginator("list_stream_keys").paginate(channelArn=channel_arn):
+            for key in page["streamKeys"]:
+                client.delete_stream_key(arn=key["arn"])
+
     def create_room(self, session_id: UUID, class_id: UUID) -> str:
         result = self._client("ivschat").create_room(
             name=f"ss-{session_id}",
