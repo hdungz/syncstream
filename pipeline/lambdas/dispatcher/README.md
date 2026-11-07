@@ -3,19 +3,30 @@
 Lambda Python 3.12, arm64; entry point `handler.handler`. Xử lý `Stream Start/End`,
 `Recording Start/End` và hai sự kiện lỗi ghi hình. Đọc ARN từ `resources[0]`, khóa
 hàng theo `channel_arn`, rồi cập nhật bằng SQL có điều kiện trong một transaction.
-Trạng thái chỉ tiến lên; cho phép bỏ qua LIVE/RECORDING khi thiếu sự kiện.
-`RECORDED` và `RECORDING_FAILED` là trạng thái cuối. `processing_status` giữ nguyên.
+
+**Buổi học chỉ kết thúc khi giáo viên bấm** (`POST /api/sessions/{id}/end`, từ 07/11/2026).
+OBS rớt mạng rồi phát lại vẫn là cùng một buổi:
+
+| Sự kiện | Tác dụng |
+|---|---|
+| `Stream Start` | `SCHEDULED` → `LIVE` (lần đầu, đặt `live_at`); `stream_online = true` |
+| `Stream End` | `stream_online = false`; **không** đổi `session_status` |
+| `Recording Start` | `NONE` → `RECORDING`; thêm một dòng `session_recordings` (mảnh đang ghi) |
+| `Recording End` / lỗi | Đóng mảnh (`ENDED` hoặc `FAILED`); nếu buổi đã `ENDED` và không còn mảnh mở thì chốt `RECORDED` (có ít nhất một mảnh tốt) hoặc `RECORDING_FAILED` |
+
+Sự kiện tín hiệu cũ hơn `stream_state_at` bị bỏ qua (đến muộn không ghi đè). Sự kiện tín
+hiệu sau khi buổi `ENDED` bị bỏ qua. Mảnh đã đóng không mở lại khi `Recording Start` đến
+muộn. Một buổi có thể có nhiều mảnh (OBS rớt lâu hơn cửa sổ nối 60 giây của IVS);
+`recording_prefix` là mảnh đầu tiên, giai đoạn 2 nối các mảnh thành một bản xem lại.
+Câu SQL chốt ghi hình (`FINALIZE_RECORDING_SQL`) có bản giống hệt trong
+`backend/app/db/repo.py`, vì API cũng chốt khi giáo viên bấm kết thúc sau mảnh cuối.
 
 Mốc thời gian lấy từ `event.time`; `updated_at = now()` chỉ khi có thay đổi.
-Prefix S3 được thêm `/` ở cuối. Giữ bản ghi đầu tiên; một lần giao `Recording End`
-có prefix khác sẽ tăng `extra_recording_count` và ghi WARNING. Schema hiện tại chỉ
-lưu prefix đầu tiên nên **giao lặp một prefix phụ vẫn tăng bộ đếm**; muốn khử lặp
-trường hợp này giữa các Lambda cần thêm bảng lưu prefix đã đếm. Giao lặp prefix
-đầu tiên không thay đổi hàng hay `updated_at`.
+Prefix S3 được thêm `/` ở cuối. Giao lặp một sự kiện không thay đổi hàng.
 
 Mỗi sự kiện ghi một dòng JSON có `event_type`, `event_name`, `channel_arn`,
 `session_id`, `changed`; lỗi ghi hình dùng ERROR. Kênh/sự kiện lạ là no-op.
-Sau lần chuyển sang RECORDED và commit, chỗ `TODO(S2.01)` chỉ log
+Sau lần chuyển sang RECORDED do dispatcher chốt và commit, chỗ `TODO(S2.01)` chỉ log
 `would_start_execution`, tên `ss-{session_id}`; chưa gọi Step Functions.
 
 Kết nối PostgreSQL được dùng lại với autocommit tắt. Khi kết nối lỗi, Lambda

@@ -13,6 +13,7 @@ export function isFinalStatus(status: Model<"Status">) {
 
 export function useSessionStatus(id: string, initial: Model<"Status">) {
   const [status, setStatus] = useState(initial);
+  // Lần poll kế tiếp vẫn chạy bình thường; replace chỉ hiện ngay kết quả của một thao tác (kết thúc buổi).
   const [error, setError] = useState("");
   useEffect(() => {
     let current = initial;
@@ -58,5 +59,5 @@ export function useSessionStatus(id: string, initial: Model<"Status">) {
       document.removeEventListener("visibilitychange", visibilityChanged);
     };
   }, [id, initial]);
-  return { status, error };
+  return { status, error, replace: setStatus };
 }

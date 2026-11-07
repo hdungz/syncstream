@@ -8,6 +8,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import psycopg
+from psycopg.rows import dict_row
 import pytest
 
 from conftest import load_dispatcher
@@ -16,7 +17,7 @@ from conftest import load_dispatcher
 PREFIX = "ivs/v1/123456789012/AbCdef1G2hij/2020/6/23/20/12/j8Z9O91ndcVs"
 
 
-def event(arn, action, *, prefix=PREFIX):
+def event(arn, action, *, prefix=PREFIX, time="2020-06-24T07:51:32Z"):
     """AWS EventBridge examples, with unique IDs and the documented detail keys."""
     recording = action.startswith("Recording")
     detail = {
@@ -40,7 +41,7 @@ def event(arn, action, *, prefix=PREFIX):
         "version": "0", "id": str(uuid4()),
         "detail-type": "IVS Recording State Change" if recording else "IVS Stream State Change",
         "source": "aws.ivs", "account": "123456789012",
-        "time": "2020-06-24T07:51:32Z", "region": "us-west-2",
+        "time": time, "region": "us-west-2",
         "resources": [arn], "detail": detail,
     }
 
@@ -53,113 +54,166 @@ def dispatch(row, action, **kwargs):
     return row.dispatcher.handler(event(row.arn, action, **kwargs), None)
 
 
+T0 = datetime(2020, 6, 24, 7, 51, 32, tzinfo=timezone.utc)
+
+
+def at(minutes):
+    return f"2020-06-24T{7 + (51 + minutes) // 60:02d}:{(51 + minutes) % 60:02d}:32Z"
+
+
+def recordings(row):
+    return row.db.execute(
+        "SELECT prefix, status FROM session_recordings WHERE session_id = %s ORDER BY prefix", (row.id,),
+    ).fetchall()
+
+
+def teacher_ends(row):
+    """Giống POST /sessions/{id}/end của API: đặt ENDED rồi thử chốt ghi hình."""
+    with psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row) as db:
+        db.execute("""UPDATE sessions SET session_status = 'ENDED', ended_at = now(),
+                          stream_online = false, updated_at = now()
+                      WHERE id = %s AND session_status IN ('SCHEDULED', 'LIVE')""", (row.id,))
+        db.execute(row.dispatcher.FINALIZE_RECORDING_SQL, {"id": row.id})
+
+
 def test_normal_flow(session_row, caplog):
     row = session_row
-    assert dispatch(row, "Stream Start")["changed"] == ["session_status", "live_at", "updated_at"]
+    assert dispatch(row, "Stream Start")["changed"] == ["session_status", "live_at", "stream_online", "updated_at"]
     live = snapshot(row)
-    assert live["session_status"] == "LIVE"
-    assert live["live_at"] == datetime(2020, 6, 24, 7, 51, 32, tzinfo=timezone.utc)
+    assert (live["session_status"], live["stream_online"], live["live_at"]) == ("LIVE", True, T0)
     dispatch(row, "Recording Start")
-    recording = snapshot(row)
-    assert recording["recording_status"] == "RECORDING"
-    assert recording["recording_started_at"] == live["live_at"]
-    dispatch(row, "Stream End")
-    assert snapshot(row)["session_status"] == "ENDED"
-    dispatch(row, "Recording End")
+    assert snapshot(row)["recording_status"] == "RECORDING"
+    assert recordings(row) == [{"prefix": PREFIX + "/", "status": "RECORDING"}]
+    dispatch(row, "Stream End", time=at(10))
+    # Mất tín hiệu không kết thúc buổi: chỉ giáo viên kết thúc.
+    dropped = snapshot(row)
+    assert (dropped["session_status"], dropped["stream_online"]) == ("LIVE", False)
+    teacher_ends(row)
+    ended = snapshot(row)
+    assert (ended["session_status"], ended["recording_status"]) == ("ENDED", "RECORDING")
+    dispatch(row, "Recording End", time=at(11))
     recorded = snapshot(row)
-    assert recorded["session_status"] == "ENDED"
     assert recorded["recording_status"] == "RECORDED"
     assert recorded["recording_prefix"] == PREFIX + "/"
-    assert recorded["recorded_at"] == live["live_at"]
-    assert recorded["ended_at"] == live["live_at"]
+    assert recorded["recorded_at"] == datetime(2020, 6, 24, 8, 2, 32, tzinfo=timezone.utc)
     assert recorded["processing_status"] == "NOT_STARTED"
-    assert recorded["execution_arn"] is None
-    assert recorded["extra_recording_count"] == 0
-    assert len(caplog.records) == 4  # Exactly one structured line per event.
     logs = [json.loads(record.message) for record in caplog.records]
+    assert len(logs) == 4  # Một dòng log cho mỗi sự kiện.
     assert logs[-1]["message"] == "would_start_execution"
     assert logs[-1]["execution_name"] == f"ss-{row.id}"
     assert all(log["session_id"] == str(row.id) for log in logs)
 
 
+def test_drop_and_reconnect_keeps_session_live(session_row):
+    row = session_row
+    dispatch(row, "Stream Start", time=at(0))
+    dispatch(row, "Stream End", time=at(5))
+    assert snapshot(row)["stream_online"] is False
+    assert dispatch(row, "Stream Start", time=at(6))["changed"] == ["stream_online", "updated_at"]
+    stored = snapshot(row)
+    assert (stored["session_status"], stored["stream_online"]) == ("LIVE", True)
+    assert stored["live_at"] == T0  # Đồng hồ trực tiếp không đặt lại khi phát lại.
+
+
+def test_late_stream_event_does_not_override_newer_state(session_row):
+    row = session_row
+    dispatch(row, "Stream Start", time=at(0))
+    dispatch(row, "Stream End", time=at(5))
+    dispatch(row, "Stream Start", time=at(6))
+    assert dispatch(row, "Stream End", time=at(5))["changed"] == []  # Sự kiện cũ đến muộn.
+    assert snapshot(row)["stream_online"] is True
+
+
+def test_stream_events_after_teacher_end_are_ignored(session_row):
+    row = session_row
+    dispatch(row, "Stream Start", time=at(0))
+    teacher_ends(row)
+    before = snapshot(row)
+    for action in ("Stream Start", "Stream End"):
+        assert dispatch(row, action, time=at(30))["changed"] == []
+    assert snapshot(row) == before
+
+
+def test_several_recordings_wait_for_teacher(session_row, caplog):
+    row = session_row
+    dispatch(row, "Stream Start", time=at(0))
+    first, second = PREFIX, PREFIX + "-second"
+    dispatch(row, "Recording Start", prefix=first, time=at(0))
+    dispatch(row, "Recording End", prefix=first, time=at(5))
+    dispatch(row, "Recording Start", prefix=second, time=at(10))
+    dispatch(row, "Recording End", prefix=second, time=at(20))
+    # Các mảnh đã đóng nhưng giáo viên chưa kết thúc: chưa RECORDED, chưa chạy pipeline.
+    assert snapshot(row)["recording_status"] == "RECORDING"
+    assert not any("would_start_execution" in r.message for r in caplog.records)
+    assert recordings(row) == [{"prefix": first + "/", "status": "ENDED"},
+                               {"prefix": second + "/", "status": "ENDED"}]
+    teacher_ends(row)
+    stored = snapshot(row)
+    assert stored["recording_status"] == "RECORDED"
+    assert stored["recording_prefix"] == first + "/"  # Mảnh đầu tiên theo thời gian.
+    assert stored["recorded_at"] == datetime(2020, 6, 24, 8, 11, 32, tzinfo=timezone.utc)
+
+
 def test_duplicate_recording_end_is_noop(session_row, caplog):
     row = session_row
+    dispatch(row, "Recording Start")
+    teacher_ends(row)
     original = event(row.arn, "Recording End")
     row.dispatcher.handler(original, None)
     before = snapshot(row)
+    assert before["recording_status"] == "RECORDED"
     assert row.dispatcher.handler(deepcopy(original), None)["changed"] == []
-    # Equivalent trailing slash and a new EventBridge ID still mean the same recording.
+    # Dấu / cuối và ID EventBridge mới vẫn là cùng một mảnh.
     assert dispatch(row, "Recording End", prefix=PREFIX + "/")["changed"] == []
     assert snapshot(row) == before
     assert sum("would_start_execution" in record.message for record in caplog.records) == 1
 
 
-def test_late_starts_and_duplicate_end_do_not_regress(session_row):
+def test_recording_end_before_start_does_not_regress(session_row):
     row = session_row
-    dispatch(row, "Recording End")
-    before = snapshot(row)
-    for action in ("Stream Start", "Recording Start", "Stream End"):
-        assert dispatch(row, action)["changed"] == []
-    assert snapshot(row) == before
-    assert before["live_at"] is None
-    assert before["recording_started_at"] is None
-
-
-@pytest.mark.parametrize("start_live", [False, True])
-def test_recording_end_before_stream_end(session_row, start_live):
-    row = session_row
-    if start_live:
-        dispatch(row, "Stream Start")
-    dispatch(row, "Recording End")
-    before = snapshot(row)
-    assert before["session_status"] == "ENDED"
-    assert before["recording_status"] == "RECORDED"
-    assert dispatch(row, "Stream End")["changed"] == []
-    assert snapshot(row) == before
-
-
-def test_extra_recording_preserves_first_recording(session_row, caplog):
-    row = session_row
-    dispatch(row, "Recording End")
-    before = snapshot(row)
-    result = dispatch(row, "Recording End", prefix=PREFIX + "-second")
-    after = snapshot(row)
-    assert after["extra_recording_count"] == 1
-    assert set(result["changed"]) == {"extra_recording_count", "updated_at"}
-    for column in before.keys() - {"extra_recording_count", "updated_at"}:
-        assert after[column] == before[column]
-    assert after["updated_at"] > before["updated_at"]
-    assert caplog.records[-1].levelno == logging.WARNING
-    assert sum("would_start_execution" in record.message for record in caplog.records) == 1
+    dispatch(row, "Recording End", time=at(5))
+    assert snapshot(row)["recording_status"] == "RECORDING"
+    dispatch(row, "Recording Start", time=at(0))  # Chỉ bổ sung started_at, không mở lại mảnh.
+    assert recordings(row) == [{"prefix": PREFIX + "/", "status": "ENDED"}]
+    teacher_ends(row)
+    assert snapshot(row)["recording_status"] == "RECORDED"
 
 
 @pytest.mark.parametrize("action", ["Recording Start Failure", "Recording End Failure"])
-@pytest.mark.parametrize("start_recording", [False, True])
-def test_failure_is_terminal(session_row, caplog, action, start_recording):
+def test_only_failures_end_as_recording_failed(session_row, caplog, action):
     row = session_row
-    if start_recording:
-        dispatch(row, "Recording Start")
+    dispatch(row, "Stream Start")
     dispatch(row, action)
-    failed = snapshot(row)
-    assert failed["recording_status"] == "RECORDING_FAILED"
     assert caplog.records[-1].levelno == logging.ERROR
     assert json.loads(caplog.records[-1].message)["recording_status_reason"] == "ValidationException"
-    for late_action in (action, "Recording Start", "Recording End"):
-        assert dispatch(row, late_action)["changed"] == []
+    assert snapshot(row)["recording_status"] == "RECORDING"
+    teacher_ends(row)
+    failed = snapshot(row)
+    assert failed["recording_status"] == "RECORDING_FAILED"
+    assert failed["recording_prefix"] is None and failed["recorded_at"] is None
+
+
+def test_failed_piece_does_not_hide_good_piece(session_row):
+    row = session_row
+    dispatch(row, "Recording End", prefix=PREFIX, time=at(5))
+    dispatch(row, "Recording End Failure", prefix=PREFIX + "-broken", time=at(9))
+    teacher_ends(row)
+    stored = snapshot(row)
+    assert (stored["recording_status"], stored["recording_prefix"]) == ("RECORDED", PREFIX + "/")
+
+
+def test_piece_after_recorded_is_kept_but_status_unchanged(session_row, caplog):
+    row = session_row
+    dispatch(row, "Recording End")
+    teacher_ends(row)
+    before = snapshot(row)
+    result = dispatch(row, "Recording End", prefix=PREFIX + "-late")
+    assert "recordings" in result["changed"]
     after = snapshot(row)
-    assert after["recording_status"] == "RECORDING_FAILED"
-    assert after["recording_prefix"] is None
-    assert after["recorded_at"] is None
-    assert after == failed
-
-
-def test_late_failure_cannot_replace_recorded(session_row, caplog):
-    dispatch(session_row, "Recording End")
-    before = snapshot(session_row)
-    for action in ("Recording Start Failure", "Recording End Failure"):
-        assert dispatch(session_row, action)["changed"] == []
-        assert caplog.records[-1].levelno == logging.ERROR
-    assert snapshot(session_row) == before
+    assert after["recording_status"] == before["recording_status"] == "RECORDED"
+    assert after["recording_prefix"] == before["recording_prefix"]
+    assert len(recordings(row)) == 2
+    assert sum("would_start_execution" in record.message for record in caplog.records) == 0
 
 
 def test_unknown_channel_is_noop(session_row, caplog):
@@ -181,8 +235,9 @@ def test_invalid_recording_rolls_back_and_connection_is_reusable(session_row):
     assert dispatch(row, "Recording End")["changed"]
 
 
-def test_transaction_rolls_back_both_statuses_on_failure(session_row, monkeypatch):
+def test_transaction_rolls_back_on_failure(session_row, monkeypatch):
     row = session_row
+    teacher_ends(row)
     before = snapshot(row)
     transition = row.dispatcher._transition
 
@@ -195,15 +250,18 @@ def test_transaction_rolls_back_both_statuses_on_failure(session_row, monkeypatc
         with pytest.raises(RuntimeError, match="before commit"):
             dispatch(row, "Recording End")
     assert snapshot(row) == before
+    assert recordings(row) == []
     assert dispatch(row, "Recording End")["changed"]
 
 
 def test_ten_concurrent_recording_ends_change_row_once(session_row):
     row = session_row
+    dispatch(row, "Recording Start")
+    teacher_ends(row)
     incoming = event(row.arn, "Recording End")
 
     def invoke(_):
-        # One connection/module per execution environment, as in real Lambda.
+        # Mỗi môi trường Lambda một module và một kết nối, như trên AWS.
         instance = load_dispatcher()
         try:
             return instance.handler(deepcopy(incoming), None)
@@ -212,11 +270,8 @@ def test_ten_concurrent_recording_ends_change_row_once(session_row):
 
     with ThreadPoolExecutor(max_workers=10) as executor:
         results = list(executor.map(invoke, range(10)))
-    assert sum(bool(result["changed"]) for result in results) == 1
-    stored = snapshot(row)
-    assert stored["recording_status"] == "RECORDED"
-    assert stored["session_status"] == "ENDED"
-    assert stored["extra_recording_count"] == 0
+    assert sum("recorded_at" in result["changed"] for result in results) == 1
+    assert snapshot(row)["recording_status"] == "RECORDED"
 
 
 def test_reuse_and_reconnect_closed_connection(session_row):
@@ -229,7 +284,7 @@ def test_reuse_and_reconnect_closed_connection(session_row):
     first.close()
     dispatch(row, "Recording End")
     assert row.dispatcher._connection is not first
-    assert snapshot(row)["recording_status"] == "RECORDED"
+    assert recordings(row) == [{"prefix": PREFIX + "/", "status": "ENDED"}]
 
 
 def test_broken_connection_is_discarded_and_retry_reconnects(session_row):
@@ -241,7 +296,7 @@ def test_broken_connection_is_discarded_and_retry_reconnects(session_row):
         dispatch(row, "Recording End")
     assert row.dispatcher._connection is None
     dispatch(row, "Recording End")
-    assert snapshot(row)["recording_status"] == "RECORDED"
+    assert recordings(row) == [{"prefix": PREFIX + "/", "status": "ENDED"}]
 
 
 @pytest.mark.parametrize("kind", ["unknown_type", "unknown_action", "wrong_source", "missing_channel"])

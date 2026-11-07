@@ -55,6 +55,7 @@ const final = {
   recording_status: "RECORDED" as const,
   processing_status: "READY" as const,
   updated_at: "2026-11-06T00:00:00Z",
+  stream_online: false,
 };
 const session = {
   id: "s1",

@@ -31,7 +31,7 @@ Theo thứ tự:
 4. **Phát.** Trang buổi học cho giáo viên địa chỉ máy chủ và stream key để dán vào OBS.
 5. **Xem.** Kênh IVS ở chế độ cần xác thực. Học sinh mở trang thì API ký một token (ES384, hết hạn sau 10 phút) bằng khóa riêng nằm trong Secrets Manager. Không có token hoặc token sai thì IVS không cho xem.
 6. **Chat.** API cấp chat token; trình duyệt nói chuyện thẳng với IVS Chat, không qua API. Giáo viên có thêm quyền xóa tin và ngắt kết nối người khác. Log chat lưu ở CloudWatch Logs.
-7. **Dừng phát.** IVS gửi sự kiện qua EventBridge tới Lambda `dispatcher`. Lambda cập nhật trạng thái buổi trong RDS: `LIVE` → `ENDED`, và `RECORDING` → `RECORDED`. Lambda cập nhật có điều kiện, nên sự kiện trùng hay đến sai thứ tự không làm hỏng trạng thái. Web hỏi `/status` mỗi 3 giây nên tự đổi giao diện.
+7. **Rớt mạng và kết thúc buổi.** IVS gửi sự kiện qua EventBridge tới Lambda `dispatcher`. OBS rớt mạng chỉ làm buổi hiện "giáo viên đang mất kết nối"; phát lại là xem tiếp, buổi vẫn LIVE. Buổi chỉ chuyển `ENDED` khi giáo viên bấm **Kết thúc buổi học**: API ngắt luồng và xóa stream key. Mỗi lần IVS ghi một mảnh (rớt lâu hơn 60 giây sẽ thành mảnh mới) được lưu vào bảng `session_recordings`; khi buổi đã kết thúc và mảnh cuối đóng thì `RECORDING` → `RECORDED`. Mọi cập nhật đều có điều kiện, nên sự kiện trùng hay đến sai thứ tự không làm hỏng trạng thái. Web hỏi `/status` mỗi 3 giây nên tự đổi giao diện.
 8. **Tách âm thanh.** Task ffmpeg trên Fargate tải bản ghi HLS về đĩa tạm, xuất `derived/{session_id}/audio.m4a` (mono 16 kHz) cho Transcribe. Giai đoạn 1 chạy tay; giai đoạn 2 Step Functions sẽ gọi tự động.
 
 ## 3. Giai đoạn 0: những gì đã kiểm chứng
@@ -115,6 +115,7 @@ Buổi thử `70951e5c-…` vẫn nằm trong RDS, kèm bản ghi S3 và `derive
 | Log chat ghi vào **CloudWatch Logs**, không ghi S3 | Nếu ghi S3, IVS Chat tự sửa bucket policy, và lần deploy sau CDK sẽ ghi đè làm hỏng. Cần ghi vào CHANGELOG SRS |
 | API dùng **access token** của Cognito | Đúng chuẩn cho API. Tên hiển thị trong chat lấy từ Cognito, cache 5 phút |
 | Xem lại (replay) **để giai đoạn 2** | API vẫn trả URL mẫu khi buổi đã ghi xong |
+| **Buổi chỉ kết thúc khi giáo viên bấm** (SRS 6.1 cũ: `Stream End` → `ENDED`) | Phát thử 07/11: OBS rớt mạng làm buổi tự kết thúc, phát lại không vào được. Nay `Stream End` chỉ đánh dấu mất tín hiệu; thêm `POST /sessions/{id}/end`, bảng `session_recordings` thay `extra_recording_count`. Cần sửa SRS 6.1 và thêm việc cho reconciler: tự kết thúc buổi sau 30 phút không phát nếu giáo viên quên bấm |
 
 ## 8. Còn lại
 

@@ -38,8 +38,14 @@ function BroadcastDetails({ sessionId }: { sessionId: string }) {
           </li>
         </ol>
         <p>
-          Gợi ý: <strong>720p</strong> · <strong>2500–3500 kbps</strong> ·
-          keyframe <strong>2 giây</strong>.
+          Bắt buộc: <strong>720p, 30 fps</strong> · bitrate{" "}
+          <strong>CBR 2500 kbps</strong> (tối đa 3000) · keyframe{" "}
+          <strong>2 giây</strong>. Kênh giới hạn 3,5 Mbps; vượt mức này luồng bị
+          ngắt liên tục.
+        </p>
+        <p className="small muted">
+          Rớt mạng thì cứ bấm Start Streaming lại, buổi học vẫn tiếp tục. Dạy
+          xong bấm <strong>Kết thúc buổi học</strong>.
         </p>
         <p className="small muted">
           Giữ riêng khóa luồng; chỉ chia sẻ mã lớp với sinh viên.

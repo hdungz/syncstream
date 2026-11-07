@@ -178,10 +178,16 @@ def stream():
 
 
 def after():
-    """Sau khi dừng phát: chờ ENDED, RECORDED (sau cửa sổ reconnect 60 s), kiểm S3."""
+    """Sau khi dừng phát: buổi vẫn LIVE; giáo viên bấm kết thúc; chờ RECORDED (sau cửa sổ nối 60 s)."""
     st = load()
-    s = token_for(st, "student")
-    t0 = st.get("stream_stopped", time.time())
+    s, t = token_for(st, "student"), token_for(st, "teacher")
+    cur = status(st, s)
+    check("dừng phát không tự kết thúc buổi", cur["session_status"] == "LIVE" and cur["stream_online"] is False, str(cur))
+    code, _ = http("POST", f"/api/sessions/{st['session_id']}/end", s); check("học sinh kết thúc buổi → 403", code == 403, code)
+    code, body = http("POST", f"/api/sessions/{st['session_id']}/end", t)
+    check("giáo viên kết thúc buổi", code == 200 and body["session_status"] == "ENDED", code)
+    code, _ = http("GET", f"/api/sessions/{st['session_id']}/broadcast", t); check("hết lấy stream key sau khi kết thúc → 409", code == 409, code)
+    t0 = time.time()
     seen = {}
     while time.time() - t0 < 420:
         cur = status(st, s)
@@ -191,7 +197,7 @@ def after():
             break
         time.sleep(5)
     print("thời điểm thấy trạng thái (giây sau khi dừng):", seen)
-    check("ENDED sau khi dừng phát", "session_status=ENDED" in seen, seen.get("session_status=ENDED"))
+    check("ENDED sau khi giáo viên kết thúc", "session_status=ENDED" in seen, seen.get("session_status=ENDED"))
     check("RECORDED sau khi ghi hình kết thúc", "recording_status=RECORDED" in seen, seen.get("recording_status=RECORDED"))
     code, ses = http("GET", f"/api/sessions/{st['session_id']}", s)
     code, pb = http("GET", f"/api/sessions/{st['session_id']}/playback", s)

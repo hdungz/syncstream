@@ -4,7 +4,7 @@ from uuid import UUID
 import jwt
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.auth import DEMO_STUDENT, DEMO_TEACHER
@@ -139,3 +139,74 @@ def test_outsiders_get_404_before_aws(fake_aws, suffix):
     call = client.post if suffix == "chat-token" else client.get
     assert call(url, headers={"X-Debug-User": "outsider"}).status_code == 404
     assert fake_aws.calls == []
+
+
+def add_recording(prefix, status, minute):
+    with Session(get_engine()) as db, db.begin():
+        db.execute(text("""INSERT INTO session_recordings (session_id, prefix, status, started_at, ended_at)
+                           VALUES (:id, :p, :s, :t, CASE WHEN :s = 'RECORDING' THEN NULL ELSE :t END)"""),
+                   {"id": DEMO_SCHEDULED, "p": prefix, "s": status,
+                    "t": datetime(2026, 11, 7, 12, minute, tzinfo=UTC)})
+
+
+def stored():
+    with Session(get_engine()) as db:
+        return db.get_one(SessionRow, DEMO_SCHEDULED)
+
+
+def test_end_session_requires_class_teacher(fake_aws):
+    provision_seeded_session(session_status="LIVE")
+    url = f"/api/sessions/{DEMO_SCHEDULED}/end"
+    assert client.post(url, headers=S).status_code == 403
+    assert client.post(url, headers={"X-Debug-Role": "teacher", "X-Debug-User": "outsider"}).status_code == 404
+    assert stored().session_status == "LIVE"
+    assert fake_aws.calls == []
+
+
+def test_end_live_session_stops_stream_and_waits_for_open_recording(fake_aws):
+    provision_seeded_session(session_status="LIVE", recording_status="RECORDING", stream_online=True)
+    add_recording("ivs/a/", "RECORDING", 0)
+    response = client.post(f"/api/sessions/{DEMO_SCHEDULED}/end", headers=T)
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["session_status"], body["recording_status"], body["stream_online"]) == ("ENDED", "RECORDING", False)
+    assert fake_aws.calls == [("end_broadcast", "arn:local:channel")]
+    # Mảnh còn mở: chờ Recording End từ dispatcher mới RECORDED.
+    assert stored().recorded_at is None
+
+
+def test_end_after_all_pieces_closed_finalizes_now(fake_aws):
+    provision_seeded_session(session_status="LIVE", recording_status="RECORDING")
+    add_recording("ivs/b/", "ENDED", 20)
+    add_recording("ivs/a/", "ENDED", 5)
+    body = client.post(f"/api/sessions/{DEMO_SCHEDULED}/end", headers=T).json()
+    assert body["recording_status"] == "RECORDED"
+    row = stored()
+    assert row.recording_prefix == "ivs/a/"  # Mảnh bắt đầu sớm nhất.
+    assert row.recorded_at == datetime(2026, 11, 7, 12, 20, tzinfo=UTC)
+
+
+def test_end_is_idempotent_and_blocks_broadcast(fake_aws):
+    provision_seeded_session(session_status="LIVE")
+    url = f"/api/sessions/{DEMO_SCHEDULED}/end"
+    first = client.post(url, headers=T).json()
+    ended_at = stored().ended_at
+    assert client.post(url, headers=T).json()["session_status"] == first["session_status"] == "ENDED"
+    assert stored().ended_at == ended_at
+    assert client.get(f"/api/sessions/{DEMO_SCHEDULED}/broadcast", headers=T).status_code == 409
+
+
+def test_end_survives_ivs_failure(fake_aws):
+    provision_seeded_session(session_status="LIVE")
+    fake_aws.fail_end = True
+    response = client.post(f"/api/sessions/{DEMO_SCHEDULED}/end", headers=T)
+    assert response.status_code == 200
+    assert stored().session_status == "ENDED"
+
+
+def test_status_exposes_live_at_and_signal(fake_aws):
+    live_at = datetime(2026, 11, 7, 12, 47, tzinfo=UTC)
+    provision_seeded_session(session_status="LIVE", live_at=live_at, stream_online=False)
+    body = client.get(f"/api/sessions/{DEMO_SCHEDULED}/status", headers=S).json()
+    assert datetime.fromisoformat(body["live_at"].replace("Z", "+00:00")) == live_at
+    assert body["stream_online"] is False

@@ -89,69 +89,123 @@ def _would_start_execution(fields):
           "execution_name": f"ss-{fields['session_id']}"})
 
 
+# Chốt trạng thái ghi hình. Chỉ chạy khi buổi đã ENDED (giáo viên bấm kết thúc) và không còn mảnh
+# nào đang ghi. Câu lệnh này có bản giống hệt trong backend/app/db/repo.py (FINALIZE_RECORDING_SQL);
+# sửa một bên thì sửa cả bên kia.
+FINALIZE_RECORDING_SQL = """
+UPDATE sessions s SET
+    recording_status = CASE WHEN r.ok > 0 THEN 'RECORDED' ELSE 'RECORDING_FAILED' END,
+    recording_prefix = r.first_prefix,
+    recorded_at = CASE WHEN r.ok > 0 THEN r.last_end END,
+    updated_at = now()
+FROM (
+    SELECT count(*) FILTER (WHERE status = 'ENDED') AS ok,
+           count(*) FILTER (WHERE status = 'RECORDING') AS open,
+           count(*) AS total,
+           (array_agg(prefix ORDER BY started_at NULLS LAST, ended_at, prefix)
+                FILTER (WHERE status = 'ENDED'))[1] AS first_prefix,
+           max(ended_at) AS last_end
+    FROM session_recordings WHERE session_id = %(id)s
+) r
+WHERE s.id = %(id)s AND s.session_status = 'ENDED'
+  AND s.recording_status IN ('NONE', 'RECORDING')
+  AND r.total > 0 AND r.open = 0
+RETURNING s.recording_status
+"""
+
+
+def _finalize_recording(cursor, session_id):
+    cursor.execute(FINALIZE_RECORDING_SQL, {"id": session_id})
+    row = cursor.fetchone()
+    return row["recording_status"] if row else None
+
+
 def _transition(cursor, session_id, action, occurred_at, prefix):
-    """The caller holds the session row lock until every change commits."""
+    """The caller holds the session row lock until every change commits.
+
+    Buổi học chỉ chuyển ENDED khi giáo viên bấm kết thúc (API). Ở đây, Stream End chỉ đánh dấu
+    mất tín hiệu; OBS rớt mạng rồi phát lại vẫn là cùng một buổi đang LIVE.
+    """
     changed = []
     if action == "Stream Start":
         cursor.execute(
             """UPDATE sessions SET session_status = 'LIVE', live_at = %s, updated_at = now()
-               WHERE id = %s AND session_status IN ('SCHEDULED') RETURNING id""",
+               WHERE id = %s AND session_status = 'SCHEDULED' RETURNING id""",
             (occurred_at, session_id),
         )
         if cursor.fetchone():
             changed.extend(["session_status", "live_at"])
-    elif action == "Recording Start":
+    if action in {"Stream Start", "Stream End"}:
+        # Sự kiện đến muộn (cũ hơn sự kiện đã ghi) không được ghi đè tín hiệu hiện tại.
+        cursor.execute(
+            """UPDATE sessions SET stream_online = %s, stream_state_at = %s, updated_at = now()
+               WHERE id = %s AND session_status = 'LIVE'
+                 AND (stream_state_at IS NULL OR stream_state_at <= %s)
+                 AND (stream_online IS DISTINCT FROM %s OR stream_state_at IS DISTINCT FROM %s)
+               RETURNING id""",
+            (action == "Stream Start", occurred_at, session_id, occurred_at,
+             action == "Stream Start", occurred_at),
+        )
+        if cursor.fetchone():
+            changed.append("stream_online")
+        return changed
+
+    if action == "Recording Start":
         cursor.execute(
             """UPDATE sessions SET recording_status = 'RECORDING',
                    recording_started_at = %s, updated_at = now()
-               WHERE id = %s AND recording_status IN ('NONE') RETURNING id""",
+               WHERE id = %s AND recording_status = 'NONE' RETURNING id""",
             (occurred_at, session_id),
         )
         if cursor.fetchone():
             changed.extend(["recording_status", "recording_started_at"])
-    elif action in {"Recording Start Failure", "Recording End Failure"}:
+        if prefix:
+            # Recording End có thể đến trước Recording Start; không kéo mảnh đã xong về RECORDING.
+            cursor.execute(
+                """INSERT INTO session_recordings (session_id, prefix, status, started_at)
+                   VALUES (%s, %s, 'RECORDING', %s)
+                   ON CONFLICT (session_id, prefix) DO UPDATE SET started_at = EXCLUDED.started_at
+                   WHERE session_recordings.started_at IS NULL RETURNING prefix""",
+                (session_id, prefix, occurred_at),
+            )
+            if cursor.fetchone():
+                changed.append("recordings")
+        return changed
+
+    # Recording End hoặc lỗi ghi hình: chốt mảnh này rồi thử chốt cả buổi.
+    if action == "Recording End":
+        new_status = "ENDED"
+    else:
+        new_status = "FAILED"
+    if not prefix:
+        # Lỗi khởi động ghi hình có thể không kèm thư mục; vẫn lưu một dòng FAILED để khi chốt buổi
+        # biết là đã có lần ghi hỏng (buổi không có mảnh ENDED nào sẽ thành RECORDING_FAILED).
+        prefix = f"failure:{occurred_at.isoformat()}"
+    if prefix:
         cursor.execute(
-            """UPDATE sessions SET recording_status = 'RECORDING_FAILED', updated_at = now()
-               WHERE id = %s AND recording_status IN ('NONE', 'RECORDING') RETURNING id""",
+            """INSERT INTO session_recordings (session_id, prefix, status, ended_at)
+               VALUES (%s, %s, %s, %s)
+               ON CONFLICT (session_id, prefix) DO UPDATE
+                   SET status = EXCLUDED.status, ended_at = EXCLUDED.ended_at
+               WHERE session_recordings.status = 'RECORDING' RETURNING prefix""",
+            (session_id, prefix, new_status, occurred_at),
+        )
+        if cursor.fetchone():
+            changed.append("recordings")
+    if "recordings" in changed:
+        # Mảnh đầu tiên đã có: buổi chắc chắn đang ghi, kể cả khi Recording Start bị lỡ.
+        cursor.execute(
+            """UPDATE sessions SET recording_status = 'RECORDING', updated_at = now()
+               WHERE id = %s AND recording_status = 'NONE' RETURNING id""",
             (session_id,),
         )
         if cursor.fetchone():
             changed.append("recording_status")
-    elif action == "Recording End":
-        cursor.execute(
-            """UPDATE sessions SET recording_status = 'RECORDED', recording_prefix = %s,
-                   recorded_at = %s, updated_at = now()
-               WHERE id = %s AND recording_status IN ('NONE', 'RECORDING') RETURNING id""",
-            (prefix, occurred_at, session_id),
-        )
-        if cursor.fetchone():
-            changed.extend(["recording_status", "recording_prefix", "recorded_at"])
-        else:
-            # The supplied schema retains only the canonical prefix. This counts
-            # different-prefix deliveries; deduplicating those deliveries across
-            # cold starts would require a durable set of extra recording prefixes.
-            cursor.execute(
-                """UPDATE sessions SET extra_recording_count = extra_recording_count + 1,
-                       updated_at = now()
-                   WHERE id = %s AND recording_status IN ('RECORDED')
-                       AND recording_prefix IS DISTINCT FROM %s RETURNING id""",
-                (session_id, prefix),
-            )
-            if cursor.fetchone():
-                changed.append("extra_recording_count")
-            # A terminal recording is immutable. An extra recording only changes
-            # the counter; it must not touch any session status or timestamps.
-            return changed
-
-    if action in {"Stream End", "Recording End"}:
-        cursor.execute(
-            """UPDATE sessions SET session_status = 'ENDED', ended_at = %s, updated_at = now()
-               WHERE id = %s AND session_status IN ('SCHEDULED', 'LIVE') RETURNING id""",
-            (occurred_at, session_id),
-        )
-        if cursor.fetchone():
-            changed.extend(["session_status", "ended_at"])
-    return changed
+        final = _finalize_recording(cursor, session_id)
+        if final:
+            changed.extend(["recording_status", "recording_prefix", "recorded_at"]
+                           if final == "RECORDED" else ["recording_status"])
+    return list(dict.fromkeys(changed))
 
 
 def handler(event, context):
@@ -197,20 +251,19 @@ def handler(event, context):
                 if occurred_at.utcoffset() is None:
                     raise ValueError("EventBridge time must contain a timezone")
                 prefix = None
-                if action == "Recording End":
+                if event_type == RECORDING_TYPE:
                     raw_prefix = detail.get("recording_s3_key_prefix")
-                    if not isinstance(raw_prefix, str) or not raw_prefix.rstrip("/"):
+                    if isinstance(raw_prefix, str) and raw_prefix.rstrip("/"):
+                        prefix = raw_prefix.rstrip("/") + "/"
+                    elif action == "Recording End":
                         raise ValueError("Recording End requires recording_s3_key_prefix")
-                    prefix = raw_prefix.rstrip("/") + "/"
                 changed = _transition(cursor, session_id, action, occurred_at, prefix)
                 fields["changed"] = changed + (["updated_at"] if changed else [])
-                if "extra_recording_count" in changed:
-                    level = logging.WARNING
-                    fields.update(message="extra_recording", recording_prefix=prefix)
+                if prefix:
+                    fields["recording_prefix"] = prefix
     except Exception as exc:
         # Do not retry an ambiguous COMMIT in-process. EventBridge can redeliver;
-        # the next invocation reconnects. State transitions are replay-safe;
-        # extra-prefix counting has the schema limitation documented above.
+        # the next invocation reconnects. Every transition is replay-safe.
         # transaction() rolls back SQL/validation errors; discard failed sockets.
         if isinstance(exc, (psycopg.OperationalError, psycopg.InterfaceError)):
             _discard_connection()

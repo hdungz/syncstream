@@ -129,6 +129,30 @@ describe("isolated mock preview", () => {
       ).toBeNull(),
     );
   });
+  it("does not offer the end button to students", async () => {
+    sessionStorage.setItem("mock-role", "student");
+    open("/sessions/live");
+    await screen.findByText("TRỰC TIẾP");
+    expect(
+      screen.queryByRole("button", { name: "Kết thúc buổi học" }),
+    ).toBeNull();
+  });
+
+  // Kết thúc buổi sửa dữ liệu mẫu dùng chung của module, nên test này phải chạy sau cùng trong các test dùng /sessions/live.
+  it("lets the teacher end the session and hides broadcast settings afterwards", async () => {
+    open("/sessions/live");
+    expect(await screen.findByText("TRỰC TIẾP")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Kết thúc buổi học" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("không thể phát tiếp");
+    fireEvent.click(dialog.querySelector("button.danger") as HTMLButtonElement);
+    expect(await screen.findByText("Buổi học đã kết thúc")).toBeTruthy();
+    expect(screen.queryByText("Thiết lập phát (OBS)")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Kết thúc buổi học" }),
+    ).toBeNull();
+  });
+
   it("shows READY materials and changes the selected chapter without starting replay", async () => {
     open("/sessions/ready");
     await screen.findByRole("heading", { name: "Tóm tắt bài giảng" });

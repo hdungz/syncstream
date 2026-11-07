@@ -9,7 +9,8 @@ export function dateTime(value: string) {
     minute: "2-digit",
     hourCycle: "h23",
   }).formatToParts(new Date(value));
-  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? "";
   return `${get("day")}/${get("month")}/${get("year")}, ${get("hour")}:${get("minute")}`;
 }
 
@@ -21,11 +22,15 @@ export function clockTime(value: Date) {
   }).format(value);
 }
 
+// "05:07" dưới 1 giờ, "1:05:07" từ 1 giờ trở lên (không để phút vượt quá 59).
 export function timestamp(seconds: number) {
   const total = Math.max(0, Math.floor(seconds));
-  return `${Math.floor(total / 60)
+  const h = Math.floor(total / 3600);
+  const mm = Math.floor((total % 3600) / 60)
     .toString()
-    .padStart(2, "0")}:${(total % 60).toString().padStart(2, "0")}`;
+    .padStart(2, "0");
+  const ss = (total % 60).toString().padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
 export function vietnamDateToIso(value: string) {

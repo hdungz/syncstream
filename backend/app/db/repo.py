@@ -70,6 +70,45 @@ def create_session(db: Session, class_id: UUID, body: SessionCreate) -> SessionR
     return row
 
 
+# Bản giống hệt pipeline/lambdas/dispatcher/handler.py (FINALIZE_RECORDING_SQL); sửa một bên thì sửa cả hai.
+# Chốt ghi hình khi buổi đã ENDED và không còn mảnh nào đang ghi.
+FINALIZE_RECORDING_SQL = """
+UPDATE sessions s SET
+    recording_status = CASE WHEN r.ok > 0 THEN 'RECORDED' ELSE 'RECORDING_FAILED' END,
+    recording_prefix = r.first_prefix,
+    recorded_at = CASE WHEN r.ok > 0 THEN r.last_end END,
+    updated_at = now()
+FROM (
+    SELECT count(*) FILTER (WHERE status = 'ENDED') AS ok,
+           count(*) FILTER (WHERE status = 'RECORDING') AS open,
+           count(*) AS total,
+           (array_agg(prefix ORDER BY started_at NULLS LAST, ended_at, prefix)
+                FILTER (WHERE status = 'ENDED'))[1] AS first_prefix,
+           max(ended_at) AS last_end
+    FROM session_recordings WHERE session_id = :id
+) r
+WHERE s.id = :id AND s.session_status = 'ENDED'
+  AND s.recording_status IN ('NONE', 'RECORDING')
+  AND r.total > 0 AND r.open = 0
+RETURNING s.recording_status
+"""
+
+
+def end_session(db: Session, session_id: UUID) -> bool:
+    """Giáo viên kết thúc buổi. Trả False nếu buổi đã ENDED từ trước (gọi lại không đổi gì)."""
+    ended = db.execute(text("""
+        UPDATE sessions SET session_status = 'ENDED', ended_at = now(), stream_online = false,
+                            updated_at = now()
+        WHERE id = :id AND session_status IN ('SCHEDULED', 'LIVE') RETURNING id
+    """), {"id": session_id}).first() is not None
+    if ended:
+        # Mảnh cuối có thể đã đóng trước khi bấm kết thúc; khi đó chốt luôn, không chờ sự kiện IVS.
+        # TODO(S2.01): khi chốt RECORDED ở đây cũng phải khởi động pipeline như dispatcher.
+        db.execute(text(FINALIZE_RECORDING_SQL), {"id": session_id})
+    db.commit()
+    return ended
+
+
 def search(db: Session, class_id: UUID, q: str) -> list[SearchHit]:
     rows = db.execute(text("""
         SELECT s.id AS session_id, s.title AS session_title, c.no AS chunk_no, c.start_s,

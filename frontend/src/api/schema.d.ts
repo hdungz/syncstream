@@ -125,6 +125,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{session_id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Giáo viên kết thúc buổi học; rớt mạng không tự kết thúc buổi */
+        post: operations["end_session_api_sessions__session_id__end_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{session_id}/playback": {
         parameters: {
             query?: never;
@@ -454,6 +471,17 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /**
+             * Live At
+             * @description Lần đầu IVS báo bắt đầu phát; đồng hồ trực tiếp đếm từ đây
+             */
+            live_at?: string | null;
+            /**
+             * Stream Online
+             * @description OBS đang có tín hiệu; false khi rớt mạng mà buổi vẫn LIVE
+             * @default false
+             */
+            stream_online: boolean;
         };
         /** TranscriptChunk */
         TranscriptChunk: {
@@ -801,6 +829,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BroadcastOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    end_session_api_sessions__session_id__end_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-debug-user"?: string | null;
+                "x-debug-role"?: components["schemas"]["Role"] | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Status"];
                 };
             };
             /** @description Validation Error */

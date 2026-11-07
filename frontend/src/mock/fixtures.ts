@@ -72,6 +72,11 @@ const status = (
   recording_status,
   processing_status,
   updated_at: created_at,
+  live_at:
+    session_status === "SCHEDULED"
+      ? null
+      : new Date(Date.now() - 47 * 60_000).toISOString(),
+  stream_online: session_status === "LIVE",
 });
 const sessions: Model<"SessionOut">[] = [
   {
@@ -175,6 +180,16 @@ export function request(url: string, method: string, body: unknown): unknown {
     case undefined:
       return session;
     case "status":
+      return session.status;
+    case "end":
+      if (session.status.session_status !== "ENDED")
+        session.status = {
+          ...session.status,
+          session_status: "ENDED",
+          stream_online: false,
+          recording_status:
+            session.status.recording_status === "NONE" ? "NONE" : "RECORDED",
+        };
       return session.status;
     case "broadcast":
       return {

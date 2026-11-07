@@ -56,6 +56,11 @@ class FakeAws:
         self.calls.append(("get_stream_key", arn))
         return "local-stream-key"
 
+    def end_broadcast(self, arn):
+        self.calls.append(("end_broadcast", arn))
+        if getattr(self, "fail_end", False):
+            raise RuntimeError("ivs down")
+
     def create_room(self, session_id, class_id):
         self.calls.append(("create_room", session_id, class_id))
         if self.fail_room:

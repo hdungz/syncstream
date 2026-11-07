@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, Computed, DateTime, ForeignKey, Index, Text, text
+from sqlalchemy import Boolean, CheckConstraint, Computed, DateTime, ForeignKey, Index, Text, text
 from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -62,7 +62,8 @@ class SessionRow(Base):
     execution_arn: Mapped[str | None] = mapped_column(Text)
     failed_step: Mapped[str | None] = mapped_column(Text)
     failure_reason: Mapped[str | None] = mapped_column(Text)
-    extra_recording_count: Mapped[int] = mapped_column(default=0, server_default=text("0"))
+    stream_online: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    stream_state_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     live_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     recording_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -80,6 +81,20 @@ class SessionRow(Base):
     chunks: Mapped[list[TranscriptChunkRow]] = relationship(
         order_by="TranscriptChunkRow.no", cascade="all, delete-orphan", passive_deletes=True,
     )
+
+
+class RecordingRow(Base):
+    """Một mảnh ghi hình IVS (một thư mục ivs/v1/...); một buổi có thể có nhiều mảnh."""
+
+    __tablename__ = "session_recordings"
+    __table_args__ = (CheckConstraint("status IN ('RECORDING', 'ENDED', 'FAILED')",
+                                      name="ck_session_recordings_status"),)
+
+    session_id: Mapped[UUID] = mapped_column(ForeignKey("sessions.id", ondelete="CASCADE"), primary_key=True)
+    prefix: Mapped[str] = mapped_column(Text, primary_key=True)
+    status: Mapped[str] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ChapterRow(Base):
