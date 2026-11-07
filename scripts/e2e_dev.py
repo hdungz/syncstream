@@ -181,7 +181,12 @@ def after():
     """Sau khi dừng phát: buổi vẫn LIVE; giáo viên bấm kết thúc; chờ RECORDED (sau cửa sổ nối 60 s)."""
     st = load()
     s, t = token_for(st, "student"), token_for(st, "teacher")
+    # Stream End của IVS đến sau khi dừng phát khoảng 5–15 giây.
+    deadline = time.time() + 45
     cur = status(st, s)
+    while cur["stream_online"] and time.time() < deadline:
+        time.sleep(3)
+        cur = status(st, s)
     check("dừng phát không tự kết thúc buổi", cur["session_status"] == "LIVE" and cur["stream_online"] is False, str(cur))
     code, _ = http("POST", f"/api/sessions/{st['session_id']}/end", s); check("học sinh kết thúc buổi → 403", code == 403, code)
     code, body = http("POST", f"/api/sessions/{st['session_id']}/end", t)
