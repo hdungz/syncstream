@@ -1,5 +1,7 @@
 """AWS boundary; clients and signing material stay private to this process."""
 
+import base64
+import json
 import os
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -12,8 +14,8 @@ from uuid import UUID
 import boto3
 import jwt
 from botocore.config import Config
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from fastapi import Depends
 
 
@@ -33,6 +35,7 @@ class AwsGateway:
         self._clients: dict[str, Any] = {}
         self._lock = RLock()
         self._playback_key: ec.EllipticCurvePrivateKey | None = None
+        self._cloudfront_key: rsa.RSAPrivateKey | None = None
         self._names: OrderedDict[str, tuple[float, str]] = OrderedDict()
 
     def _client(self, service: str) -> Any:
@@ -134,6 +137,38 @@ class AwsGateway:
         token = jwt.encode({"aws:channel-arn": channel_arn, "aws:access-control-allow-origin": "*",
                             "exp": expires_at}, key, algorithm="ES384")
         return token, expires_at
+
+    @staticmethod
+    def _cloudfront_b64(value: bytes) -> str:
+        return (base64.b64encode(value).replace(b"+", b"-").replace(b"=", b"_")
+                .replace(b"/", b"~").decode("ascii"))
+
+    def sign_cloudfront_cookies(self, resource_url: str, ttl: int) -> tuple[dict[str, str], datetime]:
+        """Sign a custom CloudFront policy for one channel folder using a separate RSA key."""
+        with self._lock:
+            if self._cloudfront_key is None:
+                pem = self._client("secretsmanager").get_secret_value(
+                    SecretId=os.environ["CLOUDFRONT_SIGNING_KEY_SECRET_ID"],
+                )["SecretString"]
+                key = serialization.load_pem_private_key(pem.encode(), password=None)
+                if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < 2048:
+                    raise ValueError("Khóa ký CloudFront phải là RSA tối thiểu 2048 bit")
+                self._cloudfront_key = key
+            key = self._cloudfront_key
+
+        expires_at = datetime.fromtimestamp(int(datetime.now(UTC).timestamp()) + ttl, UTC)
+        policy = json.dumps(
+            {"Statement": [{"Resource": resource_url,
+                            "Condition": {"DateLessThan": {"AWS:EpochTime": int(expires_at.timestamp())}}}]},
+            separators=(",", ":"),
+        ).encode("utf-8")
+        signature = key.sign(policy, padding.PKCS1v15(), hashes.SHA1())
+        cookies = {
+            "CloudFront-Policy": self._cloudfront_b64(policy),
+            "CloudFront-Signature": self._cloudfront_b64(signature),
+            "CloudFront-Key-Pair-Id": os.environ["CLOUDFRONT_KEY_PAIR_ID"],
+        }
+        return cookies, expires_at
 
     def display_name(self, username: str) -> str:
         with self._lock:

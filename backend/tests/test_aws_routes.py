@@ -118,6 +118,67 @@ def test_playback_not_live(fake_aws):
     assert fake_aws.calls == []
 
 
+def test_replay_sets_channel_scoped_signed_cookies(fake_aws):
+    account_id, channel_id = "123456789012", "channel-abc"
+    prefix = f"ivs/v1/{account_id}/{channel_id}/2026/11/10/10/0/recording-1/"
+    provision_seeded_session(
+        recording_status="RECORDED",
+        channel_arn=f"arn:aws:ivs:ap-south-1:{account_id}:channel/{channel_id}",
+        recording_prefix=prefix,
+    )
+    response = client.get(f"/api/sessions/{DEMO_SCHEDULED}/playback", headers=S)
+    assert response.status_code == 200
+    assert response.json()["mode"] == "replay"
+    assert response.json()["url"] == f"https://cdn.example.test/{prefix}media/hls/master.m3u8"
+    cookies = response.headers.get_list("set-cookie")
+    assert len(cookies) == 3
+    for name in ("CloudFront-Policy", "CloudFront-Signature", "CloudFront-Key-Pair-Id"):
+        cookie = next(value for value in cookies if value.startswith(name + "="))
+        assert f"Path=/ivs/v1/{account_id}/{channel_id}/" in cookie
+        assert "Max-Age=7200" in cookie
+        assert "Secure" in cookie and "HttpOnly" in cookie and "SameSite=lax" in cookie
+    assert ("sign_cloudfront_cookies",
+            f"https://cdn.example.test/ivs/v1/{account_id}/{channel_id}/*", 7200) in fake_aws.calls
+
+
+def test_replay_cookie_paths_do_not_collide_between_sessions(fake_aws):
+    first = client.post(f"/api/classes/{DEMO_CLASS}/sessions", headers=T,
+                        json={"title": "Replay one", "scheduled_at": "2026-11-20T09:00:00Z"})
+    second = client.post(f"/api/classes/{DEMO_CLASS}/sessions", headers=T,
+                         json={"title": "Replay two", "scheduled_at": "2026-11-20T10:00:00Z"})
+    assert first.status_code == second.status_code == 201
+    ids = [first.json()["id"], second.json()["id"]]
+    channels = [("123456789012", "channel-one"), ("123456789012", "channel-two")]
+    paths = []
+    for session_id, (account_id, channel_id) in zip(ids, channels, strict=True):
+        prefix = f"ivs/v1/{account_id}/{channel_id}/2026/11/10/10/0/{session_id}/"
+        with Session(get_engine()) as db, db.begin():
+            row = db.get_one(SessionRow, UUID(session_id))
+            row.session_status = "ENDED"
+            row.recording_status = "RECORDED"
+            row.channel_arn = f"arn:aws:ivs:ap-south-1:{account_id}:channel/{channel_id}"
+            row.recording_prefix = prefix
+        response = client.get(f"/api/sessions/{session_id}/playback", headers=S)
+        assert response.status_code == 200
+        cookie = next(value for value in response.headers.get_list("set-cookie")
+                      if value.startswith("CloudFront-Policy="))
+        path = f"Path=/ivs/v1/{account_id}/{channel_id}/"
+        assert path in cookie
+        paths.append(path)
+    assert paths[0] != paths[1]
+
+
+def test_replay_rejects_recording_prefix_outside_channel(fake_aws):
+    provision_seeded_session(
+        recording_status="RECORDED",
+        channel_arn="arn:aws:ivs:ap-south-1:123456789012:channel/channel-abc",
+        recording_prefix="ivs/v1/123456789012/another-channel/recording/",
+    )
+    response = client.get(f"/api/sessions/{DEMO_SCHEDULED}/playback", headers=S)
+    assert response.status_code == 502
+    assert fake_aws.calls == []
+
+
 @pytest.mark.parametrize(("headers", "user_id", "caps"), [
     (T, DEMO_TEACHER, ["SEND_MESSAGE", "DELETE_MESSAGE", "DISCONNECT_USER"]),
     (S, DEMO_STUDENT, ["SEND_MESSAGE"]),

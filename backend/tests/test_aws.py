@@ -1,3 +1,5 @@
+import base64
+import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
@@ -5,8 +7,8 @@ from uuid import uuid4
 import boto3
 import jwt
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
 from app import aws
 from app.aws import AwsGateway, ChannelInfo
@@ -42,6 +44,8 @@ def gateway(monkeypatch):
     monkeypatch.setenv("IVS_RECORDING_CONFIG_ARN", "arn:local:recording")
     monkeypatch.setenv("IVS_CHAT_LOGGING_CONFIG_ARN", "arn:local:logging")
     monkeypatch.setenv("IVS_PLAYBACK_KEY_SECRET_ID", "local-playback-key")
+    monkeypatch.setenv("CLOUDFRONT_SIGNING_KEY_SECRET_ID", "local-cloudfront-key")
+    monkeypatch.setenv("CLOUDFRONT_KEY_PAIR_ID", "local-key-pair-id")
     monkeypatch.setenv("COGNITO_USER_POOL_ID", "local-pool")
     return AwsGateway(), clients, created
 
@@ -120,6 +124,43 @@ def test_wrong_signing_curve_rejected(gateway):
     ).decode()}
     with pytest.raises(ValueError, match="P-384"):
         gateway.sign_playback_token("arn:channel", 600)
+
+
+def test_cloudfront_signed_cookie_policy_and_key_cached(gateway):
+    gateway, clients, _ = gateway
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    clients["secretsmanager"].responses["get_secret_value"] = {"SecretString": key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
+    ).decode()}
+    resource = "https://cdn.example.test/ivs/v1/123456789012/channel-1/*"
+    before = datetime.now(UTC).timestamp()
+    for _ in range(2):
+        cookies, expires = gateway.sign_cloudfront_cookies(resource, 7200)
+        policy_bytes = (cookies["CloudFront-Policy"].replace("-", "+").replace("_", "=")
+                        .replace("~", "/").encode("ascii"))
+        policy_raw = base64.b64decode(policy_bytes)
+        policy = json.loads(policy_raw)
+        signature_text = cookies["CloudFront-Signature"]
+        signature = base64.b64decode(signature_text.replace("-", "+").replace("_", "=")
+                                     .replace("~", "/"))
+        key.public_key().verify(signature, policy_raw, padding.PKCS1v15(), hashes.SHA1())
+        statement = policy["Statement"][0]
+        assert statement["Resource"] == resource
+        expires_epoch = statement["Condition"]["DateLessThan"]["AWS:EpochTime"]
+        assert before + 7199 <= expires_epoch <= datetime.now(UTC).timestamp() + 7200
+        assert cookies["CloudFront-Key-Pair-Id"] == "local-key-pair-id"
+        assert int(expires.timestamp()) == statement["Condition"]["DateLessThan"]["AWS:EpochTime"]
+    assert clients["secretsmanager"].calls == [("get_secret_value", {"SecretId": "local-cloudfront-key"})]
+
+
+def test_cloudfront_rejects_non_rsa_key(gateway):
+    gateway, clients, _ = gateway
+    key = ec.generate_private_key(ec.SECP384R1())
+    clients["secretsmanager"].responses["get_secret_value"] = {"SecretString": key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
+    ).decode()}
+    with pytest.raises(ValueError, match="RSA"):
+        gateway.sign_cloudfront_cookies("https://cdn.example.test/ivs/*", 7200)
 
 
 @pytest.mark.parametrize(("attributes", "expected"), [

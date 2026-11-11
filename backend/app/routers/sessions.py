@@ -1,8 +1,9 @@
 import logging
-from datetime import UTC, datetime, timedelta
+import os
+import re
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Response, status
 
 from ..auth import CurrentUser
 from ..aws import Aws
@@ -95,9 +96,8 @@ def end_session(session_id: UUID, user: CurrentUser, db: Database, aws: Aws) -> 
 
 
 @router.get("/{session_id}/playback", summary="URL phát trực tiếp kèm token, hoặc URL xem lại kèm signed cookie")
-def get_playback(session_id: UUID, user: CurrentUser, db: Database, aws: Aws) -> PlaybackOut:
+def get_playback(session_id: UUID, user: CurrentUser, db: Database, aws: Aws, response: Response) -> PlaybackOut:
     s, _ = get_session_for(db, user, session_id)
-    now = datetime.now(UTC)
     if s.session_status == SessionStatus.LIVE:
         if not s.channel_arn:
             raise HTTPException(status.HTTP_409_CONFLICT, "Buổi học chưa có kênh phát")
@@ -109,9 +109,31 @@ def get_playback(session_id: UUID, user: CurrentUser, db: Database, aws: Aws) ->
         return PlaybackOut(mode="live", url=f"{channel.playback_url}?token={token}",
                            token=token, expires_at=expires_at)
     if s.recording_status == RecordingStatus.RECORDED:
-        # TODO(S2.x): đặt signed cookie CloudFront giới hạn theo thư mục kênh.
-        return PlaybackOut(mode="replay", url=f"https://example.cloudfront.net/ivs/MOCK/{s.id}/media/hls/master.m3u8",
-                           expires_at=now + timedelta(hours=2))
+        try:
+            match = re.fullmatch(r"arn:aws:ivs:[^:]+:(\d{12}):channel/([^/]+)", s.channel_arn or "")
+            if not match or not s.recording_prefix:
+                raise ValueError("Thiếu ARN kênh hoặc đường dẫn bản ghi")
+            account_id, channel_id = match.groups()
+            channel_prefix = f"ivs/v1/{account_id}/{channel_id}/"
+            recording_prefix = s.recording_prefix
+            if (not recording_prefix.startswith(channel_prefix) or ".." in recording_prefix.split("/")
+                    or not recording_prefix.endswith("/")):
+                raise ValueError("Đường dẫn bản ghi không thuộc thư mục kênh")
+
+            domain = os.environ["CLOUDFRONT_DOMAIN"].removeprefix("https://").rstrip("/")
+            if not domain or "/" in domain:
+                raise ValueError("CLOUDFRONT_DOMAIN không hợp lệ")
+            cookie_path = f"/{channel_prefix}"
+            resource = f"https://{domain}/{channel_prefix}*"
+            cookies, expires_at = aws.sign_cloudfront_cookies(resource, 7200)
+            for name, value in cookies.items():
+                response.set_cookie(name, value, max_age=7200, expires=expires_at, path=cookie_path,
+                                    secure=True, httponly=True, samesite="lax")
+            playlist_url = f"https://{domain}/{recording_prefix}media/hls/master.m3u8"
+        except Exception:
+            logger.exception("Không thể tạo signed cookie xem lại cho buổi %s", s.id)
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Không thể cấp quyền xem bản ghi") from None
+        return PlaybackOut(mode="replay", url=playlist_url, expires_at=expires_at)
     raise HTTPException(status.HTTP_409_CONFLICT, "Buổi học chưa phát và chưa có bản ghi")
 
 
