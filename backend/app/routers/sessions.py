@@ -82,6 +82,15 @@ def end_session(session_id: UUID, user: CurrentUser, db: Database, aws: Aws) -> 
         except Exception:
             # Buổi đã ENDED trong DB; luồng còn sót sẽ bị bỏ qua vì dispatcher không mở lại buổi.
             logger.exception("Không ngắt được luồng IVS của buổi %s", s.id)
+    # Mảnh cuối đã đóng trước khi bấm kết thúc thì buổi RECORDED ngay ở đây, không còn sự kiện IVS nào
+    # tới dispatcher: API phải tự khởi động pipeline (SRS 6.2). Lỗi thì reconciler khởi động lại sau.
+    if (execution_input := repo.pipeline_input(db, s.id)) is not None:
+        try:
+            if arn := aws.start_pipeline(s.id, execution_input):
+                repo.mark_processing(db, s.id, arn)
+                db.refresh(s)
+        except Exception:
+            logger.exception("Không khởi động được pipeline của buổi %s", s.id)
     return status_of(s)
 
 

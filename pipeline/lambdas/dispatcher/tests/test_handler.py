@@ -96,9 +96,9 @@ def test_normal_flow(session_row, caplog):
     assert recorded["recording_status"] == "RECORDED"
     assert recorded["recording_prefix"] == PREFIX + "/"
     assert recorded["recorded_at"] == datetime(2020, 6, 24, 8, 2, 32, tzinfo=timezone.utc)
-    assert recorded["processing_status"] == "NOT_STARTED"
+    assert recorded["processing_status"] == "NOT_STARTED"  # Chưa cấu hình state machine.
     logs = [json.loads(record.message) for record in caplog.records]
-    assert len(logs) == 4  # Một dòng log cho mỗi sự kiện.
+    assert len(logs) == 5  # Một dòng log cho mỗi sự kiện, thêm một dòng cho lần khởi động pipeline.
     assert logs[-1]["message"] == "would_start_execution"
     assert logs[-1]["execution_name"] == f"ss-{row.id}"
     assert all(log["session_id"] == str(row.id) for log in logs)
@@ -154,7 +154,7 @@ def test_several_recordings_wait_for_teacher(session_row, caplog):
     assert stored["recorded_at"] == datetime(2020, 6, 24, 8, 11, 32, tzinfo=timezone.utc)
 
 
-def test_duplicate_recording_end_is_noop(session_row, caplog):
+def test_duplicate_recording_end_is_noop(session_row, sfn):
     row = session_row
     dispatch(row, "Recording Start")
     teacher_ends(row)
@@ -166,7 +166,8 @@ def test_duplicate_recording_end_is_noop(session_row, caplog):
     # Dấu / cuối và ID EventBridge mới vẫn là cùng một mảnh.
     assert dispatch(row, "Recording End", prefix=PREFIX + "/")["changed"] == []
     assert snapshot(row) == before
-    assert sum("would_start_execution" in record.message for record in caplog.records) == 1
+    assert before["processing_status"] == "PROCESSING"
+    assert [c["name"] for c in sfn.calls] == [f"ss-{row.id}"]  # Sự kiện trùng không khởi động lại.
 
 
 def test_recording_end_before_start_does_not_regress(session_row):
@@ -202,7 +203,7 @@ def test_failed_piece_does_not_hide_good_piece(session_row):
     assert (stored["recording_status"], stored["recording_prefix"]) == ("RECORDED", PREFIX + "/")
 
 
-def test_piece_after_recorded_is_kept_but_status_unchanged(session_row, caplog):
+def test_piece_after_recorded_is_kept_but_status_unchanged(session_row, sfn):
     row = session_row
     dispatch(row, "Recording End")
     teacher_ends(row)
@@ -213,7 +214,11 @@ def test_piece_after_recorded_is_kept_but_status_unchanged(session_row, caplog):
     assert after["recording_status"] == before["recording_status"] == "RECORDED"
     assert after["recording_prefix"] == before["recording_prefix"]
     assert len(recordings(row)) == 2
-    assert sum("would_start_execution" in record.message for record in caplog.records) == 0
+    # Pipeline chưa khởi động lúc chốt (API giả lập ở đây không gọi Step Functions), nên lần khởi
+    # động đầu tiên gom luôn mảnh đến muộn; sau đó không khởi động lại.
+    assert len(sfn.calls) == 1 and len(json.loads(sfn.calls[0]["input"])["recording_prefixes"]) == 2
+    dispatch(row, "Recording End", prefix=PREFIX + "-later")
+    assert len(sfn.calls) == 1
 
 
 def test_unknown_channel_is_noop(session_row, caplog):
@@ -352,3 +357,41 @@ def test_secret_is_cached_and_never_logged(dispatcher, monkeypatch, caplog, over
     assert factory.call_args.args == ("secretsmanager",)
     client.get_secret_value.assert_called_once_with(SecretId=os.environ["DB_SECRET_ARN"])
     assert not caplog.records
+
+
+def test_start_pipeline_input_and_processing(session_row, sfn):
+    row = session_row
+    first, second = PREFIX, PREFIX + "-second"
+    dispatch(row, "Recording Start", prefix=first, time=at(0))
+    dispatch(row, "Recording End", prefix=first, time=at(5))
+    dispatch(row, "Recording Start", prefix=second, time=at(10))
+    teacher_ends(row)
+    assert sfn.calls == []  # Mảnh thứ hai còn mở.
+    dispatch(row, "Recording End", prefix=second, time=at(20))
+    stored = snapshot(row)
+    assert stored["processing_status"] == "PROCESSING"
+    assert stored["execution_arn"] == (
+        "arn:aws:states:us-west-2:123456789012:execution:syncstream-test-pipeline:" + f"ss-{row.id}")
+    assert stored["processing_started_at"] is not None
+    payload = json.loads(sfn.calls[0]["input"])
+    assert payload == {"session_id": str(row.id), "recording_prefix": first + "/",
+                       "recording_prefixes": [first + "/", second + "/"], "language": "vi-VN"}
+    # Hàm dùng chung với reconciler: gọi lại không khởi động thêm execution nào.
+    assert row.dispatcher.start_pipeline(row.dispatcher._get_connection(), row.id) is None
+    assert len(sfn.calls) == 1
+
+
+def test_start_retried_after_step_functions_error(session_row, sfn):
+    row = session_row
+    dispatch(row, "Recording Start")
+    teacher_ends(row)
+    original = event(row.arn, "Recording End")
+    sfn.fail_next = RuntimeError("ThrottlingException")
+    with pytest.raises(RuntimeError):
+        row.dispatcher.handler(original, None)
+    stored = snapshot(row)
+    # Trạng thái ghi hình đã commit; chỉ phần khởi động lỗi, EventBridge sẽ giao lại sự kiện.
+    assert (stored["recording_status"], stored["processing_status"]) == ("RECORDED", "NOT_STARTED")
+    row.dispatcher.handler(deepcopy(original), None)  # Lần giao lại.
+    assert snapshot(row)["processing_status"] == "PROCESSING"
+    assert len(sfn.executions) == 1

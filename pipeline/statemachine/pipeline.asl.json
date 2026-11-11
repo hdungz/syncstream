@@ -1,0 +1,132 @@
+{
+  "Comment": "SyncStream pipeline hau ky: EXTRACT_AUDIO -> TRANSCRIBE -> SUMMARIZE -> PUBLISH. Khong co Catch nao dua ve thanh cong: het luot retry thi execution FAILED dung buoc, Redrive chay tiep tu buoc do (Kien truc muc 3).",
+  "TimeoutSeconds": 7200,
+  "StartAt": "EXTRACT_AUDIO",
+  "States": {
+    "EXTRACT_AUDIO": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::states:startExecution.sync:2",
+      "Parameters": {
+        "StateMachineArn": "${ExtractAudioStateMachineArn}",
+        "Input": {
+          "session_id.$": "$.session_id",
+          "recording_prefixes_json.$": "States.JsonToString($.recording_prefixes)",
+          "AWS_STEP_FUNCTIONS_STARTED_BY_EXECUTION_ID.$": "$$.Execution.Id"
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "Comment": "Child loi (ffmpeg thoat ma khac 0, task chet): moi lan la mot child moi, tuc chay lai ffmpeg",
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 10,
+          "MaxAttempts": 2,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Next": "TRANSCRIBE"
+    },
+    "TRANSCRIBE": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${TranscribeStepFunctionArn}",
+        "Payload": {"session_id.$": "$.session_id", "language.$": "$.language"}
+      },
+      "ResultSelector": {"status.$": "$.Payload.status"},
+      "ResultPath": "$.transcribe",
+      "Retry": [
+        {
+          "Comment": "Job Transcribe FAILED: Lambda da xoa job loi; lan goi lai tao job moi",
+          "ErrorEquals": ["TranscriptionJobFailed"],
+          "IntervalSeconds": 30,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException",
+                          "Lambda.TooManyRequestsException", "TranscribeThrottled"],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 6,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 120,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Next": "TRANSCRIBE_CHECK"
+    },
+    "TRANSCRIBE_CHECK": {
+      "Type": "Choice",
+      "Choices": [{"Variable": "$.transcribe.status", "StringEquals": "COMPLETED", "Next": "SUMMARIZE"}],
+      "Default": "TRANSCRIBE_WAIT"
+    },
+    "TRANSCRIBE_WAIT": {"Type": "Wait", "Seconds": 30, "Next": "TRANSCRIBE"},
+    "SUMMARIZE": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${SummarizeFunctionArn}",
+        "Payload": {"session_id.$": "$.session_id"}
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "Comment": "Nha cung cap LLM gioi han toc do hoac loi mang",
+          "ErrorEquals": ["LlmRateLimited", "LlmUnavailable"],
+          "IntervalSeconds": 20,
+          "MaxAttempts": 6,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 300,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "Comment": "Lambda bi throttle (reserved concurrency 3)",
+          "ErrorEquals": ["Lambda.TooManyRequestsException", "Lambda.ServiceException",
+                          "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 10,
+          "MaxAttempts": 6,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 300,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "Comment": "Model tra JSON sai cau truc (SRS 6.5)",
+          "ErrorEquals": ["InvalidModelOutput"],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 2,
+          "BackoffRate": 1
+        }
+      ],
+      "Next": "PUBLISH"
+    },
+    "PUBLISH": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${PublishFunctionArn}",
+        "Payload": {"session_id.$": "$.session_id"}
+      },
+      "ResultSelector": {"chunks.$": "$.Payload.chunks", "chapters.$": "$.Payload.chapters"},
+      "ResultPath": "$.published",
+      "Retry": [
+        {
+          "Comment": "Loi ket noi RDS",
+          "ErrorEquals": ["DatabaseUnavailable"],
+          "IntervalSeconds": 10,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException",
+                          "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 6,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "End": true
+    }
+  }
+}

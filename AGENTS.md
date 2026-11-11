@@ -97,7 +97,7 @@ Mọi việc với AWS (xem tài nguyên, đọc log, gọi API, tra tài liệu
 1. Làm đúng phạm vi việc được giao. Thấy lỗi ở chỗ khác thì **báo**, không tự sửa lan sang.
 2. Không đổi hợp đồng dùng chung khi chưa có Lead duyệt: API (`backend/app/models.py`, `backend/openapi.json`), schema RDS, ba cột trạng thái (SRS 6.1), cấu trúc S3 (SRS 6.4), JSON bản ghi lời và tóm tắt (SRS 6.5).
 3. Đổi schema: **thêm migration mới** trong `backend/alembic/versions/`, không sửa migration đã có.
-4. Câu `FINALIZE_RECORDING_SQL` có hai bản giống hệt (`backend/app/db/repo.py` và `pipeline/lambdas/dispatcher/handler.py`). Sửa một bên thì sửa cả bên kia.
+4. Câu `FINALIZE_RECORDING_SQL` và hàm `pipeline_input` (input execution) có hai bản giống hệt (`backend/app/db/repo.py` và `pipeline/lambdas/dispatcher/handler.py`). Sửa một bên thì sửa cả bên kia.
 5. Đổi API thì sinh lại spec và kiểu cho web:
    ```bash
    cd backend && uv run python -c "import json; from app.main import app; print(json.dumps(app.openapi(), ensure_ascii=False, indent=2))" > openapi.json

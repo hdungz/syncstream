@@ -61,6 +61,12 @@ class FakeAws:
         if getattr(self, "fail_end", False):
             raise RuntimeError("ivs down")
 
+    def start_pipeline(self, session_id, execution_input):
+        self.calls.append(("start_pipeline", session_id, execution_input))
+        if getattr(self, "fail_pipeline", False):
+            raise RuntimeError("states down")
+        return f"arn:aws:states:local:1:execution:pipeline:ss-{session_id}"
+
     def create_room(self, session_id, class_id):
         self.calls.append(("create_room", session_id, class_id))
         if self.fail_room:

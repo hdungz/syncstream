@@ -82,6 +82,22 @@ class AwsGateway:
             for key in page["streamKeys"]:
                 client.delete_stream_key(arn=key["arn"])
 
+    def start_pipeline(self, session_id: UUID, execution_input: str) -> str | None:
+        """Khởi động execution ss-{session_id} (SRS 6.3). Trả ARN; None nếu chưa cấu hình state machine.
+
+        Cùng tên, cùng input khi đang chạy trả lại execution cũ; ExecutionAlreadyExists coi là đã khởi động.
+        """
+        state_machine_arn = os.getenv("STATE_MACHINE_ARN")
+        if not state_machine_arn:
+            return None
+        name = f"ss-{session_id}"
+        client = self._client("stepfunctions")
+        try:
+            return client.start_execution(stateMachineArn=state_machine_arn, name=name,
+                                          input=execution_input)["executionArn"]
+        except client.exceptions.ExecutionAlreadyExists:
+            return state_machine_arn.replace(":stateMachine:", ":execution:", 1) + ":" + name
+
     def create_room(self, session_id: UUID, class_id: UUID) -> str:
         result = self._client("ivschat").create_room(
             name=f"ss-{session_id}",
