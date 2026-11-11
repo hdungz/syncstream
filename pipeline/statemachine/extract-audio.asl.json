@@ -1,0 +1,67 @@
+{
+  "Comment": "SyncStream EXTRACT_AUDIO (child). RunTask ffmpeg roi doc ExitCode: khac 0 thi Fail de buoc cha retry bang mot child moi (Kien truc muc 3).",
+  "StartAt": "RunFfmpeg",
+  "States": {
+    "RunFfmpeg": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::ecs:runTask.sync",
+      "Parameters": {
+        "Cluster": "${ClusterArn}",
+        "TaskDefinition": "${FfmpegTaskDefinitionArn}",
+        "LaunchType": "FARGATE",
+        "NetworkConfiguration": {
+          "AwsvpcConfiguration": {
+            "Subnets": ["${PrivateSubnet1}", "${PrivateSubnet2}"],
+            "SecurityGroups": ["${SecurityGroupId}"],
+            "AssignPublicIp": "DISABLED"
+          }
+        },
+        "Overrides": {
+          "ContainerOverrides": [
+            {
+              "Name": "ffmpeg",
+              "Environment": [
+                {"Name": "SESSION_ID", "Value.$": "$.session_id"},
+                {"Name": "RECORDING_PREFIXES", "Value.$": "$.recording_prefixes_json"}
+              ]
+            }
+          ]
+        },
+        "PropagateTags": "TASK_DEFINITION",
+        "Tags": [{"Key": "session_id", "Value.$": "$.session_id"}]
+      },
+      "ResultSelector": {"containers.$": "$.Containers"},
+      "Retry": [
+        {
+          "Comment": "RunTask bi tu choi vi thieu tai nguyen hoac quota Fargate",
+          "ErrorEquals": ["ECS.AmazonECSException", "AmazonECS.Unknown", "ECS.SdkClientException"],
+          "IntervalSeconds": 30,
+          "MaxAttempts": 6,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 300,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Next": "CheckExitCode"
+    },
+    "CheckExitCode": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "And": [
+            {"Variable": "$.containers[0].ExitCode", "IsPresent": true},
+            {"Variable": "$.containers[0].ExitCode", "NumericEquals": 0}
+          ],
+          "Next": "Done"
+        }
+      ],
+      "Default": "FfmpegFailed"
+    },
+    "FfmpegFailed": {
+      "Type": "Fail",
+      "Error": "FfmpegNonZeroExit",
+      "Cause": "Container ffmpeg thoat ma khac 0 hoac bi dung giua chung"
+    },
+    "Done": {"Type": "Succeed"}
+  }
+}

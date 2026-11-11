@@ -26,8 +26,13 @@ Prefix S3 được thêm `/` ở cuối. Giao lặp một sự kiện không tha
 
 Mỗi sự kiện ghi một dòng JSON có `event_type`, `event_name`, `channel_arn`,
 `session_id`, `changed`; lỗi ghi hình dùng ERROR. Kênh/sự kiện lạ là no-op.
-Sau lần chuyển sang RECORDED do dispatcher chốt và commit, chỗ `TODO(S2.01)` chỉ log
-`would_start_execution`, tên `ss-{session_id}`; chưa gọi Step Functions.
+Sau mỗi sự kiện ghi hình (đã commit), nếu buổi `RECORDED` mà `processing_status = NOT_STARTED`
+thì `start_pipeline` khởi động execution `ss-{session_id}` rồi đặt `PROCESSING` (S2.01). Sự kiện giao
+lại cũng thử khởi động, nên lần StartExecution lỗi được làm lại; tên cố định nên không trùng. Không có
+`STATE_MACHINE_ARN` thì chỉ log `would_start_execution`.
+
+Cùng thư mục (dùng chung kết nối và câu SQL trong `handler.py`): `publish.py` (S2.04),
+`status_sync.py`, `reconciler.py` (S2.05). Xem `pipeline/README.md`.
 
 Kết nối PostgreSQL được dùng lại với autocommit tắt. Khi kết nối lỗi, Lambda
 đóng kết nối và trả lỗi để cơ chế retry giao lại sự kiện; lần gọi sau kết nối lại.

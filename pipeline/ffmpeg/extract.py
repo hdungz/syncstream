@@ -3,10 +3,14 @@
 Chạy trong Fargate task, Step Functions gọi bằng ecs:runTask.sync. Lỗi thì thoát mã khác 0 để
 runTask.sync báo TaskFailed (spike S0.08). Chạy lại cho cùng kết quả: chỉ ghi đè audio.m4a.
 
+Một buổi có thể có nhiều mảnh ghi hình (OBS rớt lâu hơn cửa sổ nối 60 giây, SRS 5.5): mỗi mảnh
+tách âm thanh riêng rồi nối theo thứ tự thành một file, khớp với playlist xem lại nối các mảnh.
+
 Biến môi trường:
-  RECORDINGS_BUCKET  bucket ghi hình
-  RECORDING_PREFIX   ivs/v1/{account}/{channel}/{yyyy}/{m}/{d}/{h}/{mm}/{recording_id}/
-  SESSION_ID         id buổi học
+  RECORDINGS_BUCKET   bucket ghi hình
+  RECORDING_PREFIXES  mảng JSON các thư mục mảnh theo thứ tự ghi (state machine truyền vào)
+  RECORDING_PREFIX    một thư mục mảnh; dùng khi không có RECORDING_PREFIXES (chạy tay S1.12)
+  SESSION_ID          id buổi học
 """
 
 import json
@@ -49,22 +53,46 @@ def probe_duration(path: pathlib.Path) -> float:
     return float(out)
 
 
+def recording_prefixes() -> list[str]:
+    raw = os.environ.get("RECORDING_PREFIXES")
+    prefixes = json.loads(raw) if raw else [os.environ["RECORDING_PREFIX"]]
+    if not isinstance(prefixes, list) or not prefixes or not all(isinstance(p, str) and p for p in prefixes):
+        raise RuntimeError(f"RECORDING_PREFIXES không hợp lệ: {raw!r}")
+    return prefixes
+
+
+def ffmpeg(*args: str) -> None:
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], check=True)
+
+
 def main() -> int:
-    bucket, prefix, session_id = (os.environ[k] for k in ("RECORDINGS_BUCKET", "RECORDING_PREFIX", "SESSION_ID"))
+    bucket, session_id = os.environ["RECORDINGS_BUCKET"], os.environ["SESSION_ID"]
+    prefixes = recording_prefixes()
     with tempfile.TemporaryDirectory(dir=os.environ.get("WORK_DIR", "/tmp")) as tmp:
         work = pathlib.Path(tmp)
-        master = download_hls(bucket, prefix, work / "hls")
+        parts = []
+        for i, prefix in enumerate(prefixes):
+            master = download_hls(bucket, prefix, work / f"hls{i}")
+            part = work / f"part{i}.m4a"
+            # Mono 16 kHz đủ cho nhận dạng giọng nói, file nhỏ hơn nhiều so với giữ nguyên stereo 48 kHz.
+            ffmpeg("-allowed_extensions", "ALL", "-i", str(master), "-map", "0:a:0", "-vn", "-ac", "1",
+                   "-ar", "16000", "-c:a", "aac", "-b:a", "64k", str(part))
+            log("fragment_extracted", index=i, prefix=prefix, duration_s=round(probe_duration(part), 1))
+            parts.append(part)
         audio = work / "audio.m4a"
-        # Mono 16 kHz đủ cho nhận dạng giọng nói, file nhỏ hơn nhiều so với giữ nguyên stereo 48 kHz.
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-allowed_extensions", "ALL",
-                        "-i", str(master), "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000",
-                        "-c:a", "aac", "-b:a", "64k", str(audio)], check=True)
+        if len(parts) == 1:
+            parts[0].rename(audio)
+        else:
+            # Các mảnh cùng thông số mã hóa nên nối bằng concat demuxer, không mã hóa lại.
+            listing = work / "parts.txt"
+            listing.write_text("".join(f"file '{p}'\n" for p in parts))
+            ffmpeg("-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(audio))
         duration = probe_duration(audio)
         if duration < 1:
             raise RuntimeError(f"audio quá ngắn: {duration}s")
         key = f"derived/{session_id}/audio.m4a"
         s3.upload_file(str(audio), bucket, key, ExtraArgs={"ContentType": "audio/mp4"})
-        log("uploaded", key=key, duration_s=round(duration, 1), bytes=audio.stat().st_size)
+        log("uploaded", key=key, fragments=len(parts), duration_s=round(duration, 1), bytes=audio.stat().st_size)
     return 0
 
 

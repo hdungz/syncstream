@@ -83,10 +83,76 @@ def _log(fields, level=logging.INFO):
     LOGGER.log(level, json.dumps({"level": logging.getLevelName(level), **fields}, default=str))
 
 
-def _would_start_execution(fields):
-    """Phase 1 placeholder; share the event summary to emit one JSON line."""
-    _log({**fields, "message": "would_start_execution",
-          "execution_name": f"ss-{fields['session_id']}"})
+@cache
+def _stepfunctions():
+    return boto3.client("stepfunctions", config=Config(
+        connect_timeout=5, read_timeout=10, retries={"mode": "standard", "total_max_attempts": 3}))
+
+
+# Thứ tự mảnh giống FINALIZE_RECORDING_SQL: mảnh đầu tiên là recording_prefix.
+RECORDING_PREFIXES_SQL = """
+SELECT prefix FROM session_recordings WHERE session_id = %(id)s AND status = 'ENDED'
+ORDER BY started_at NULLS LAST, ended_at, prefix
+"""
+
+
+def pipeline_input(session_id, prefixes):
+    """Input execution theo SRS 6.3. Dispatcher, reconciler và API phải tạo ra đúng cùng một chuỗi
+    để StartExecution lặp lại trả về execution đang chạy thay vì ExecutionAlreadyExists."""
+    return json.dumps({
+        "session_id": str(session_id),
+        "recording_prefix": prefixes[0],
+        "recording_prefixes": prefixes,
+        "language": "vi-VN",
+    }, sort_keys=True, separators=(",", ":"))
+
+
+def execution_arn(state_machine_arn, name):
+    return state_machine_arn.replace(":stateMachine:", ":execution:", 1) + ":" + name
+
+
+def start_pipeline(connection, session_id, fields=None):
+    """Khởi động execution ss-{session_id} khi buổi RECORDED mà chưa xử lý. Gọi sau khi đã commit.
+
+    Gọi lại bao nhiêu lần cũng chỉ có một execution: tên cố định, ExecutionAlreadyExists coi là đã
+    khởi động (SRS 6.3). Trả ARN execution, hoặc None nếu buổi chưa đủ điều kiện.
+    """
+    fields = dict(fields or {}, session_id=str(session_id))
+    with connection.transaction(), connection.cursor() as cursor:
+        cursor.execute("SELECT recording_status, processing_status FROM sessions WHERE id = %s", (session_id,))
+        row = cursor.fetchone()
+        if not row or row["recording_status"] != "RECORDED" or row["processing_status"] != "NOT_STARTED":
+            return None
+        cursor.execute(RECORDING_PREFIXES_SQL, {"id": session_id})
+        prefixes = [r["prefix"] for r in cursor.fetchall()]
+    if not prefixes:
+        _log({**fields, "message": "no_recording_to_process"}, logging.ERROR)
+        return None
+
+    name = f"ss-{session_id}"
+    state_machine_arn = os.environ.get("STATE_MACHINE_ARN")
+    if not state_machine_arn:
+        _log({**fields, "message": "would_start_execution", "execution_name": name})
+        return None
+    client = _stepfunctions()
+    try:
+        arn = client.start_execution(stateMachineArn=state_machine_arn, name=name,
+                                     input=pipeline_input(session_id, prefixes))["executionArn"]
+        already = False
+    except client.exceptions.ExecutionAlreadyExists:
+        arn, already = execution_arn(state_machine_arn, name), True
+
+    with connection.transaction(), connection.cursor() as cursor:
+        cursor.execute(
+            """UPDATE sessions SET processing_status = 'PROCESSING', execution_arn = %s,
+                   processing_started_at = coalesce(processing_started_at, now()), updated_at = now()
+               WHERE id = %s AND processing_status = 'NOT_STARTED' RETURNING id""",
+            (arn, session_id),
+        )
+        changed = cursor.fetchone() is not None
+    _log({**fields, "message": "execution_started", "execution_arn": arn,
+          "already_existed": already, "fragments": len(prefixes), "processing_changed": changed})
+    return arn
 
 
 # Chốt trạng thái ghi hình. Chỉ chạy khi buổi đã ENDED (giáo viên bấm kết thúc) và không còn mảnh
@@ -271,9 +337,16 @@ def handler(event, context):
               "error_type": type(exc).__name__}, logging.ERROR)
         raise
 
-    if "recorded_at" in fields["changed"]:
-        # TODO(S2.01): Start Step Functions here after the database commit.
-        _would_start_execution(fields)
-    else:
-        _log(fields, level)
+    _log(fields, level)
+    if fields["session_id"] and event_type == RECORDING_TYPE:
+        # Sau commit. Không chỉ khi vừa chốt RECORDED: sự kiện giao lại cũng thử khởi động, nên lần
+        # StartExecution trước lỗi (throttle) vẫn được làm lại; buổi đã PROCESSING thì không làm gì.
+        try:
+            start_pipeline(_get_connection(), fields["session_id"], fields)
+        except Exception as exc:
+            if isinstance(exc, (psycopg.OperationalError, psycopg.InterfaceError)):
+                _discard_connection()
+            _log({**fields, "message": "start_execution_failed", "error_type": type(exc).__name__,
+                  "error": str(exc)[:300]}, logging.ERROR)
+            raise
     return fields

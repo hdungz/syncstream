@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -184,6 +185,25 @@ def test_end_after_all_pieces_closed_finalizes_now(fake_aws):
     row = stored()
     assert row.recording_prefix == "ivs/a/"  # Mảnh bắt đầu sớm nhất.
     assert row.recorded_at == datetime(2026, 11, 7, 12, 20, tzinfo=UTC)
+    # Không còn sự kiện IVS nào sẽ tới: API tự khởi động pipeline với đủ các mảnh theo thứ tự.
+    start = [c for c in fake_aws.calls if c[0] == "start_pipeline"]
+    assert len(start) == 1
+    assert json.loads(start[0][2]) == {"session_id": str(DEMO_SCHEDULED), "recording_prefix": "ivs/a/",
+                                       "recording_prefixes": ["ivs/a/", "ivs/b/"], "language": "vi-VN"}
+    assert (row.processing_status, row.execution_arn) == (
+        "PROCESSING", f"arn:aws:states:local:1:execution:pipeline:ss-{DEMO_SCHEDULED}")
+    assert body["processing_status"] == "PROCESSING"
+
+
+def test_end_survives_pipeline_start_failure(fake_aws):
+    provision_seeded_session(session_status="LIVE", recording_status="RECORDING")
+    add_recording("ivs/a/", "ENDED", 5)
+    fake_aws.fail_pipeline = True
+    response = client.post(f"/api/sessions/{DEMO_SCHEDULED}/end", headers=T)
+    assert response.status_code == 200
+    row = stored()
+    # Buổi vẫn RECORDED; reconciler (trường hợp 3) sẽ khởi động sau.
+    assert (row.recording_status, row.processing_status) == ("RECORDED", "NOT_STARTED")
 
 
 def test_end_is_idempotent_and_blocks_broadcast(fake_aws):

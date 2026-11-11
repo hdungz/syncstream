@@ -110,3 +110,42 @@ def session_row(postgres, monkeypatch, dispatcher):
         yield SimpleNamespace(id=session_id, arn=arn, db=db, dispatcher=dispatcher)
         db.execute("DELETE FROM sessions WHERE id = %s", (session_id,))
         db.execute("DELETE FROM classes WHERE id = %s", (class_id,))
+
+
+STATE_MACHINE_ARN = "arn:aws:states:us-west-2:123456789012:stateMachine:syncstream-test-pipeline"
+
+
+class FakeStepFunctions:
+    """Giống Step Functions Standard: cùng tên + cùng input khi đang chạy trả lại execution cũ,
+    khác input thì ExecutionAlreadyExists (SRS 6.3)."""
+
+    class exceptions:
+        class ExecutionAlreadyExists(Exception):
+            pass
+
+    def __init__(self):
+        self.executions = {}
+        self.calls = []
+        self.fail_next = None
+
+    def start_execution(self, stateMachineArn, name, input):
+        if self.fail_next:
+            error, self.fail_next = self.fail_next, None
+            raise error
+        self.calls.append({"name": name, "input": input})
+        arn = stateMachineArn.replace(":stateMachine:", ":execution:") + ":" + name
+        if name in self.executions and self.executions[name] != input:
+            raise self.exceptions.ExecutionAlreadyExists(name)
+        self.executions[name] = input
+        return {"executionArn": arn}
+
+    def describe_execution(self, executionArn):
+        return {"status": "RUNNING"}  # Execution vừa khởi động; test tự thay khi cần trạng thái khác.
+
+
+@pytest.fixture
+def sfn(dispatcher, monkeypatch):
+    fake = FakeStepFunctions()
+    monkeypatch.setenv("STATE_MACHINE_ARN", STATE_MACHINE_ARN)
+    monkeypatch.setattr(dispatcher, "_stepfunctions", lambda: fake)
+    return fake

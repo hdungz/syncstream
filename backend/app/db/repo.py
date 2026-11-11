@@ -1,3 +1,4 @@
+import json
 import secrets
 from collections.abc import Sequence
 from uuid import UUID
@@ -103,10 +104,38 @@ def end_session(db: Session, session_id: UUID) -> bool:
     """), {"id": session_id}).first() is not None
     if ended:
         # Mảnh cuối có thể đã đóng trước khi bấm kết thúc; khi đó chốt luôn, không chờ sự kiện IVS.
-        # TODO(S2.01): khi chốt RECORDED ở đây cũng phải khởi động pipeline như dispatcher.
+        # Router khởi động pipeline sau commit (pipeline_input + mark_processing).
         db.execute(text(FINALIZE_RECORDING_SQL), {"id": session_id})
     db.commit()
     return ended
+
+
+def pipeline_input(db: Session, session_id: UUID) -> str | None:
+    """Input execution nếu buổi RECORDED mà chưa xử lý, ngược lại None.
+
+    Phải giống hệt `pipeline_input` trong pipeline/lambdas/dispatcher/handler.py (cùng thứ tự mảnh,
+    cùng cách mã hóa JSON) để StartExecution lặp lại không báo ExecutionAlreadyExists.
+    """
+    row = db.execute(text("SELECT recording_status, processing_status FROM sessions WHERE id = :id"),
+                     {"id": session_id}).first()
+    if not row or row.recording_status != "RECORDED" or row.processing_status != "NOT_STARTED":
+        return None
+    prefixes = list(db.execute(text("""
+        SELECT prefix FROM session_recordings WHERE session_id = :id AND status = 'ENDED'
+        ORDER BY started_at NULLS LAST, ended_at, prefix"""), {"id": session_id}).scalars())
+    if not prefixes:
+        return None
+    return json.dumps({"session_id": str(session_id), "recording_prefix": prefixes[0],
+                       "recording_prefixes": prefixes, "language": "vi-VN"},
+                      sort_keys=True, separators=(",", ":"))
+
+
+def mark_processing(db: Session, session_id: UUID, execution_arn: str) -> None:
+    db.execute(text("""
+        UPDATE sessions SET processing_status = 'PROCESSING', execution_arn = :arn,
+               processing_started_at = coalesce(processing_started_at, now()), updated_at = now()
+        WHERE id = :id AND processing_status = 'NOT_STARTED'"""), {"id": session_id, "arn": execution_arn})
+    db.commit()
 
 
 def search(db: Session, class_id: UUID, q: str) -> list[SearchHit]:
