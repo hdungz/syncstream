@@ -81,13 +81,39 @@ def test_search_and_ask():
     assert no == {"grounded": False, "answer": None, "citations": []}
 
 
-def test_search_vietnamese_without_diacritics():
+def test_search_vietnamese_with_and_without_diacritics():
     cid = first_class(S)["id"]
-    response = client.get(f"/api/classes/{cid}/search", params={"q": "tu dong"}, headers=S)
-    assert response.status_code == 200
-    hits = response.json()["hits"]
-    assert hits and "tự động" in hits[0]["snippet"]
-    assert hits[0]["chunk_no"] == 0 and hits[0]["rank"] > 0
+
+    without_diacritics = client.get(
+        f"/api/classes/{cid}/search",
+        params={"q": "tu dong"},
+        headers=S,
+    )
+    with_diacritics = client.get(
+        f"/api/classes/{cid}/search",
+        params={"q": "tự động"},
+        headers=S,
+    )
+
+    assert without_diacritics.status_code == 200
+    assert with_diacritics.status_code == 200
+
+    hits_without = without_diacritics.json()["hits"]
+    hits_with = with_diacritics.json()["hits"]
+
+    assert hits_without
+    assert hits_with
+
+    hit_without = hits_without[0]
+    hit_with = hits_with[0]
+
+    assert hit_without["session_id"] == hit_with["session_id"]
+    assert hit_without["chunk_no"] == hit_with["chunk_no"]
+    assert hit_without["start_s"] == hit_with["start_s"]
+
+    assert hit_without["chunk_no"] == 0
+    assert hit_without["start_s"] == 0.0
+    assert "tự động" in hit_without["snippet"]
 
 
 def test_search_scoped_to_class():
