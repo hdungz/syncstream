@@ -16,13 +16,14 @@ import type { ClassSession } from "../hooks/useAllSessions";
 import { AppError, errorMessage } from "../lib/errors";
 import { dateTime, vietnamDateToIso } from "../lib/format";
 import { hourMinute, relativeDay, weekLabel, weekStart } from "../lib/calendar";
-import { classColor } from "../lib/classColor";
 import { CopyField } from "../components/CopyField";
 import { EmptyState, ErrorNotice, Loading } from "../components/Feedback";
 import { Dialog } from "../components/Dialog";
-import { SessionBadge, StatusBadges } from "../components/StatusBadges";
-import { UpcomingPanel } from "../components/UpcomingPanel";
+import { StatusBadge } from "../components/StatusBadges";
 import { CalendarView } from "../components/CalendarView";
+import { Icon } from "../components/Icon";
+import type { IconName } from "../components/Icon";
+import { Trail } from "../components/Trail";
 
 type ClassContext = {
   classroom: Model<"ClassOut">;
@@ -35,7 +36,7 @@ function useClass() {
   return useOutletContext<ClassContext>();
 }
 
-/** Khung trang lớp: tiêu đề, menu của lớp bên trái, nội dung ở giữa, "Việc cần làm" bên phải. */
+/** Khung trang lớp: tiêu đề, menu của lớp bên trái, nội dung bên phải. */
 export function ClassLayout() {
   const { id = "" } = useParams();
   const { user } = useAuth();
@@ -87,52 +88,67 @@ export function ClassLayout() {
   };
   return (
     <>
-      <nav className="breadcrumbs" aria-label="Đường dẫn">
-        <Link to="/">Bảng điều khiển</Link>
-        <span>/</span>
-        <span>{data?.classroom.name || "Chi tiết lớp"}</span>
-      </nav>
+      <Trail
+        items={[
+          { label: "Lớp học", to: "/" },
+          { label: data?.classroom.name || "Chi tiết lớp" },
+        ]}
+      />
       <ErrorNotice message={error} retry={retry} />
       {loading && <Loading>Đang tải lớp học…</Loading>}
       {data && context && (
         <>
-          <header
-            className={`page-heading class-heading class-banner class-color-${classColor(data.classroom.id)}`}
-          >
-            <div>
-              <h1>{data.classroom.name}</h1>
-              <p>
-                {teacher ? "Giáo viên" : "Sinh viên"} · {data.sessions.length}{" "}
-                buổi học · Giờ Việt Nam (UTC+7)
-              </p>
-            </div>
-            {teacher && (
-              <button className="button" onClick={() => setOpen(true)}>
-                Tạo buổi học
-              </button>
-            )}
-          </header>
           <div className="course-layout">
-            <nav className="course-nav" aria-label="Mục của lớp">
-              <NavLink end to={`/classes/${id}`}>
-                Trang chủ
-              </NavLink>
-              <NavLink to={`/classes/${id}/sessions`}>Buổi học</NavLink>
-              <NavLink to={`/classes/${id}/calendar`}>Lịch</NavLink>
-            </nav>
-            <div className="course-main">
-              <Outlet context={context} />
-            </div>
-            <div className="course-aside">
+            <aside className="catalog-side">
+              <h2 className="side-title">Mục của lớp</h2>
+              <nav className="side-tiles" aria-label="Mục của lớp">
+                {(
+                  [
+                    ["", "Trang chủ", "home", "Tổng quan và học phần"],
+                    [
+                      "/sessions",
+                      "Buổi học",
+                      "list",
+                      "Danh sách và trạng thái",
+                    ],
+                    ["/calendar", "Lịch", "calendar", "Lịch tháng của lớp"],
+                  ] as [string, string, IconName, string][]
+                ).map(([path, label, icon, sub]) => (
+                  <NavLink
+                    key={label}
+                    end
+                    className="side-tile"
+                    to={`/classes/${id}${path}`}
+                  >
+                    <span className="tile-mark" aria-hidden="true">
+                      <Icon name={icon} size={18} />
+                    </span>
+                    <span className="tile-text">
+                      <span className="tile-name">{label}</span>
+                      <span className="tile-sub">{sub}</span>
+                    </span>
+                  </NavLink>
+                ))}
+              </nav>
               {teacher && data.classroom.join_code && (
-                <div className="panel class-join-code">
+                <div className="class-join-code">
                   <CopyField label="Mã lớp" value={data.classroom.join_code} />
                   <p className="small muted">
                     Sinh viên nhập mã này để tham gia lớp.
                   </p>
                 </div>
               )}
-              <UpcomingPanel sessions={data.sessions} showClass={false} />
+            </aside>
+            <div className="course-main">
+              <header className="catalog-head class-head">
+                <h1>{data.classroom.name}</h1>
+                {teacher && (
+                  <button className="button" onClick={() => setOpen(true)}>
+                    Tạo buổi học
+                  </button>
+                )}
+              </header>
+              <Outlet context={context} />
             </div>
           </div>
           {teacher && open && (
@@ -201,18 +217,18 @@ function NoSessions() {
   );
 }
 
-function itemKind(s: ClassSession) {
+function itemKind(s: ClassSession): {
+  icon: IconName;
+  note?: string;
+  cls: string;
+} {
   if (s.status.session_status === "LIVE")
-    return { icon: "●", label: "Đang phát", cls: "live" };
+    return { icon: "broadcast", cls: "live" };
   if (s.status.session_status === "SCHEDULED")
-    return { icon: "◷", label: "Buổi học trực tiếp", cls: "scheduled" };
+    return { icon: "clock", cls: "scheduled" };
   if (s.status.processing_status === "READY")
-    return {
-      icon: "▶",
-      label: "Xem lại, có tóm tắt và bản ghi lời",
-      cls: "ready",
-    };
-  return { icon: "▶", label: "Đã kết thúc", cls: "ended" };
+    return { icon: "play", note: "Có tóm tắt và bản ghi lời", cls: "ready" };
+  return { icon: "play", cls: "ended" };
 }
 
 function LatestRecording({ session }: { session: ClassSession }) {
@@ -223,18 +239,17 @@ function LatestRecording({ session }: { session: ClassSession }) {
   const { data } = useResource(load);
   return (
     <article className="panel highlight-card">
-      <p className="small muted">
-        Bản ghi mới nhất · {relativeDay(session.scheduled_at)}
-      </p>
-      <h2>
+      <h2 className="section-title">Bản ghi mới nhất</h2>
+      <h3>
         <Link to={`/sessions/${session.id}`}>{session.title}</Link>
-      </h2>
+      </h3>
+      <p className="small muted">
+        {relativeDay(session.scheduled_at)}
+        {data?.chapters && data.chapters.length > 0
+          ? `, ${data.chapters.length} chương`
+          : ""}
+      </p>
       {data?.summary && <p className="summary-clamp">{data.summary}</p>}
-      {data?.chapters && data.chapters.length > 0 && (
-        <p className="small muted">
-          {data.chapters.length} chương · tóm tắt tự động
-        </p>
-      )}
       <Link className="button secondary compact" to={`/sessions/${session.id}`}>
         Xem nội dung buổi học
       </Link>
@@ -263,10 +278,7 @@ export function ClassHome() {
       {live && (
         <section className="live-banner" aria-label="Buổi học đang phát">
           <div>
-            <span className="badge live">
-              <span className="status-dot" aria-hidden="true" />
-              Đang phát
-            </span>
+            <span className="badge live">Đang phát</span>
             <h2>{live.title}</h2>
             <p className="small">Bắt đầu lúc {hourMinute(live.scheduled_at)}</p>
           </div>
@@ -301,20 +313,18 @@ export function ClassHome() {
                   const kind = itemKind(s);
                   return (
                     <li key={s.id} className="module-item">
-                      <span
-                        className={`module-icon ${kind.cls}`}
-                        aria-hidden="true"
-                      >
-                        {kind.icon}
+                      <span className={`module-icon ${kind.cls}`}>
+                        <Icon name={kind.icon} size={18} />
                       </span>
                       <div>
                         <Link to={`/sessions/${s.id}`}>{s.title}</Link>
                         <span className="small muted">
-                          {relativeDay(s.scheduled_at)} ·{" "}
-                          {hourMinute(s.scheduled_at)} · {kind.label}
+                          {relativeDay(s.scheduled_at)} lúc{" "}
+                          {hourMinute(s.scheduled_at)}
+                          {kind.note && <>. {kind.note}</>}
                         </span>
                       </div>
-                      <SessionBadge status={s.status.session_status} />
+                      <StatusBadge status={s.status} />
                     </li>
                   );
                 })}
@@ -360,7 +370,7 @@ export function ClassSessions() {
                 </Link>
               </div>
               <div role="cell">
-                <StatusBadges status={session.status} />
+                <StatusBadge status={session.status} />
               </div>
               <div role="cell">
                 <Link

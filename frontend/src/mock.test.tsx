@@ -164,22 +164,34 @@ describe("isolated mock preview", () => {
     expect(screen.getByText("Bản xem lại sẽ có ở giai đoạn 2")).toBeDefined();
   });
 
-  it("dashboard shows class stats and the to-do panel", async () => {
+  it("class catalog filters by chip and by the header search", async () => {
     open("/");
-    await screen.findByRole("heading", { name: "Bảng điều khiển" });
-    const todo = await screen.findByRole("complementary", {
-      name: "Việc cần làm",
-    });
-    expect(todo.textContent).toContain("Sắp diễn ra");
-    expect(todo.textContent).toContain("Tuần 11: Serverless và hàng đợi");
-    expect(todo.textContent).toContain("Bản ghi mới");
+    await screen.findByRole("heading", { name: "Lớp học", level: 1 });
+    await screen.findAllByRole("list", { name: "Tổng quan lớp" });
+    expect(screen.queryByText("Việc cần làm")).toBeNull();
     // Test đầu file đã tạo thêm một lớp trong bộ nhớ mock, nên đếm "ít nhất 3".
+    const cards = () => screen.getAllByRole("list", { name: "Tổng quan lớp" });
+    expect(cards().length).toBeGreaterThanOrEqual(3);
+    const all = cards().length;
+    fireEvent.click(screen.getByRole("button", { name: "Có bản ghi" }));
     expect(
-      screen.getAllByRole("list", { name: "Tổng quan lớp" }).length,
-    ).toBeGreaterThanOrEqual(3);
+      screen
+        .getByRole("button", { name: "Có bản ghi" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(cards().length).toBeLessThan(all);
+    fireEvent.click(screen.getByRole("button", { name: "Tất cả" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Tìm lớp học" }), {
+      target: { value: "co so du lieu" },
+    });
+    await waitFor(() => expect(cards().length).toBe(1));
+    expect(
+      screen.getByRole("heading", { name: "Cơ sở dữ liệu" }),
+    ).toBeDefined();
     expect(
       screen.getByRole("navigation", { name: "Điều hướng chính" }).textContent,
     ).toContain("Lịch");
+    expect(document.body.textContent).not.toContain("·");
   });
 
   it("class home groups sessions into weekly modules with a course menu", async () => {
@@ -194,7 +206,7 @@ describe("isolated mock preview", () => {
     expect(
       screen.getAllByText(/^Tuần \d{2}\/\d{2} – \d{2}\/\d{2}/).length,
     ).toBeGreaterThan(1);
-    fireEvent.click(screen.getByRole("link", { name: "Buổi học" }));
+    fireEvent.click(screen.getByRole("link", { name: /^Buổi học/ }));
     await screen.findByRole("table", { name: "Danh sách buổi học" });
   });
 

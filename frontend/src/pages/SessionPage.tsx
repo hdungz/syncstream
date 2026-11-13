@@ -12,6 +12,7 @@ import { ChatPanel } from "../components/ChatPanel";
 import { Dialog } from "../components/Dialog";
 import { ErrorNotice, Loading } from "../components/Feedback";
 import { LivePlayer, PlayerPlaceholder } from "../components/LivePlayer";
+import { Trail } from "../components/Trail";
 import { StatusBadges } from "../components/StatusBadges";
 import { StudyMaterials } from "../components/StudyMaterials";
 
@@ -117,7 +118,6 @@ function SessionContent({
         <Link to={`/classes/${session.class_id}`}>
           {classroom?.name || "Quay lại lớp học"}
         </Link>
-        <span> · </span>
         <time dateTime={session.scheduled_at}>
           {dateTime(session.scheduled_at)}
         </time>
@@ -133,13 +133,16 @@ function SessionContent({
   if (ready)
     return (
       <div className="ready-page">
-        <nav className="breadcrumbs" aria-label="Đường dẫn">
-          <Link to="/">Bảng điều khiển</Link>
-          <span>/</span>
-          <Link to={`/classes/${session.class_id}`}>
-            {classroom?.name || "Lớp học"}
-          </Link>
-        </nav>
+        <Trail
+          items={[
+            { label: "Lớp học", to: "/" },
+            {
+              label: classroom?.name || "Lớp học",
+              to: `/classes/${session.class_id}`,
+            },
+            { label: session.title },
+          ]}
+        />
         {info}
         <ErrorNotice message={error} />
         <StudyMaterials sessionId={session.id}>
