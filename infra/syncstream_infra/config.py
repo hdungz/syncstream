@@ -1,19 +1,45 @@
-"""Cấu hình chung cho mọi stack. Đổi ở đây, không rải hằng số trong từng stack."""
+"""Cấu hình chung cho mọi stack. Đổi ở đây hoặc qua biến môi trường (vd. stage disposable cho NFR-17),
+không rải hằng số trong từng stack.
+"""
 
 from dataclasses import dataclass
+import os
+
+
+def _int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    return int(raw) if raw is not None and raw.strip() != "" else default
 
 
 @dataclass(frozen=True)
 class Config:
-    account: str = "505464394550"
-    region: str = "ap-south-1"
+    account: str = os.environ.get("SYNCSTREAM_ACCOUNT", "505464394550")
+    region: str = os.environ.get("SYNCSTREAM_REGION", "ap-south-1")
     project: str = "syncstream"
-    # Tiền tố tên stack và tài nguyên. Môi trường khác (vd. test cho E1) thì đổi stage.
-    stage: str = "dev"
+    # Tiền tố tên stack và tài nguyên. Môi trường khác (vd. test cho E1, disposable cho S3.09) thì đổi stage.
+    stage: str = os.environ.get("SYNCSTREAM_STAGE", "dev")
+
+    # Cấu hình LLM dùng chung cho Lambda summarize (và ask ở giai đoạn 3).
+    # Lúc dev dùng TrollLLM (gpt-6-luna), demo final đổi sang DeepSeek qua biến môi trường.
+    llm_provider: str = os.environ.get("SYNCSTREAM_LLM_PROVIDER", "openai")
+    llm_base_url: str = os.environ.get("SYNCSTREAM_LLM_BASE_URL", "https://chat.trollllm.xyz/v1")
+    llm_model: str = os.environ.get("SYNCSTREAM_LLM_MODEL", "gpt-6-luna")
+    # Reserved concurrency cho Lambda summarize (Kiến trúc mục 3 & 6: 3).
+    # Nếu tài khoản chưa được AWS nâng quota Lambda concurrency >= 103, đặt SYNCSTREAM_SUMMARIZE_CONCURRENCY=0.
+    summarize_reserved_concurrency: int = _int_env("SYNCSTREAM_SUMMARIZE_CONCURRENCY", 3)
+
+    # Email nhận cảnh báo SNS (tùy chọn).
+    alert_email: str = os.environ.get("SYNCSTREAM_ALERT_EMAIL", "")
+    # Repo GitHub cho OIDC deploy role (S2.11, Kiến trúc 5.3).
+    github_repo: str = os.environ.get("SYNCSTREAM_GITHUB_REPO", "hdungz/syncstream")
 
     @property
     def prefix(self) -> str:
         return f"SyncStream-{self.stage}"
+
+    @property
+    def name_prefix(self) -> str:
+        return f"{self.project}-{self.stage}"
 
 
 CONFIG = Config()
