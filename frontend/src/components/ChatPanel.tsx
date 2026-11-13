@@ -65,7 +65,6 @@ export function ChatPanel({
           className={`connection ${connected ? "online" : ""}`}
           role="status"
         >
-          <span aria-hidden="true">●</span>{" "}
           {chat.state === "connecting"
             ? "Đang kết nối"
             : connected

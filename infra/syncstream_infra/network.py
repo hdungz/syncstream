@@ -1,7 +1,7 @@
 """Mạng của SyncStream (tài liệu kiến trúc mục 5.1).
 
 - VPC 10.20.0.0/16 trên 2 AZ, mỗi AZ 3 subnet: public (ALB, NAT), app (ECS task, Lambda trong VPC), db (RDS, không ra internet).
-- Một NAT instance t4g.small (t4g.micro hay hết capacity ở ap-south-1a, 06/11/2026) thay cho NAT Gateway để tiết kiệm; đây là điểm lỗi đơn đã biết, có EC2 auto recovery.
+- Một NAT instance t3.small (t4g.micro hết capacity ở ap-south-1a ngày 06/11/2026, t4g.small hết ngày 13/11/2026) thay cho NAT Gateway để tiết kiệm; đây là điểm lỗi đơn đã biết, có EC2 auto recovery.
 - S3 gateway endpoint: task ffmpeg và API đọc/ghi S3 không đi qua NAT.
 """
 
@@ -17,8 +17,11 @@ class NetworkStack(cdk.Stack):
         super().__init__(scope, construct_id, **kwargs)
 
         nat = ec2.NatProvider.instance_v2(
-            instance_type=ec2.InstanceType("t4g.small"),
-            machine_image=ec2.MachineImage.latest_amazon_linux2023(cpu_type=ec2.AmazonLinuxCpuType.ARM_64),
+            instance_type=ec2.InstanceType("t3.small"),
+            # Ghim AMI (AL2023 x86_64, al2023-ami-2023.12.20261112.0, owner Amazon). Dùng "latest" thì mỗi khi AWS ra AMI
+            # mới, deploy sẽ thay máy NAT và cắt mạng ra ngoài của API, Lambda. Muốn nâng AMI thì đổi ở đây, có chủ đích.
+            # Đổi loại máy thì AMI phải cùng kiến trúc (t3 là x86_64, t4g là arm64).
+            machine_image=ec2.MachineImage.generic_linux({"ap-south-1": "ami-04b0b8ee9ce90920a"}),
             default_allowed_traffic=ec2.NatTrafficDirection.OUTBOUND_ONLY,
         )
 

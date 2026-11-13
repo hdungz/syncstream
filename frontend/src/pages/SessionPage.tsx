@@ -12,6 +12,8 @@ import { ChatPanel } from "../components/ChatPanel";
 import { Dialog } from "../components/Dialog";
 import { ErrorNotice, Loading } from "../components/Feedback";
 import { LivePlayer, PlayerPlaceholder } from "../components/LivePlayer";
+import { Trail } from "../components/Trail";
+import { ReplayPlayer } from "../components/ReplayPlayer";
 import { StatusBadges } from "../components/StatusBadges";
 import { StudyMaterials } from "../components/StudyMaterials";
 
@@ -117,7 +119,6 @@ function SessionContent({
         <Link to={`/classes/${session.class_id}`}>
           {classroom?.name || "Quay lại lớp học"}
         </Link>
-        <span> · </span>
         <time dateTime={session.scheduled_at}>
           {dateTime(session.scheduled_at)}
         </time>
@@ -133,13 +134,16 @@ function SessionContent({
   if (ready)
     return (
       <div className="ready-page">
-        <nav className="breadcrumbs" aria-label="Đường dẫn">
-          <Link to="/">Lớp học</Link>
-          <span>/</span>
-          <Link to={`/classes/${session.class_id}`}>
-            {classroom?.name || "Lớp học"}
-          </Link>
-        </nav>
+        <Trail
+          items={[
+            { label: "Lớp học", to: "/" },
+            {
+              label: classroom?.name || "Lớp học",
+              to: `/classes/${session.class_id}`,
+            },
+            { label: session.title },
+          ]}
+        />
         {info}
         <ErrorNotice message={error} />
         <StudyMaterials sessionId={session.id}>
@@ -170,6 +174,9 @@ function SessionContent({
                 <LiveClock since={status.live_at} />
               )}
             </>
+          ) : status.recording_status === "RECORDED" ? (
+            // FR-09: xem lại ngay khi ghi hình xong, trước khi có nội dung AI.
+            <ReplayPlayer sessionId={session.id} />
           ) : (
             <PlayerPlaceholder
               title={
@@ -178,10 +185,10 @@ function SessionContent({
                   : "Buổi học chưa bắt đầu"
               }
               subtitle={
-                status.recording_status === "RECORDED"
-                  ? "Bản xem lại sẽ có ở giai đoạn 2"
+                status.recording_status === "RECORDING"
+                  ? "Đang lưu bản ghi, video sẽ có sau ít phút."
                   : status.session_status === "ENDED"
-                    ? "Nội dung buổi học sẽ được cập nhật tại đây."
+                    ? "Buổi học này không có bản ghi."
                     : "Đang chờ giáo viên bắt đầu phát."
               }
             />

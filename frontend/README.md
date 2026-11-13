@@ -21,8 +21,11 @@ Người dùng mặc định là giáo viên. Chọn vai trò ở phần tài kh
 | Màn hình             | Đường dẫn                     |
 | -------------------- | ----------------------------- |
 | Đăng nhập            | `/login`                      |
-| Danh sách lớp        | `/`                           |
-| Chi tiết lớp         | `/classes/cloud`              |
+| Bảng điều khiển      | `/`                           |
+| Lịch chung           | `/calendar`                   |
+| Trang chủ lớp        | `/classes/cloud`              |
+| Buổi học của lớp     | `/classes/cloud/sessions`     |
+| Lịch của lớp         | `/classes/cloud/calendar`     |
 | Trực tiếp, giáo viên | `/sessions/live?role=teacher` |
 | Trực tiếp, sinh viên | `/sessions/live?role=student` |
 | Nội dung READY       | `/sessions/ready`             |
@@ -34,6 +37,8 @@ Chat có ba tin nhắn ban đầu, gửi tin nhắn hiển thị ngay tại ch�
 ## Thiết kế
 
 Tham khảo các mẫu tương tác, không dùng logo, tên hay nhận diện của sản phẩm tham khảo:
+
+- **Kiểu trang khóa học (13/11/2026, tham khảo mapstudy.edu.vn/khoa-hoc):** nền trắng, xanh chính `#155e94`, ô và chip nền `#f0f3f7` bo 12px. Header dính trên cùng: logo, ô "Tìm lớp học" (lọc ngay danh sách lớp qua `?q=`, không phân biệt dấu), menu chữ Lớp học và Lịch học, tài khoản. Đầu mỗi trang có đường dẫn (nút nhà, mũi tên). Trang Lớp học: cột trái "Lớp của tôi" (ô bấm đổi nền xanh khi rê chuột), bên phải tiêu đề in hoa, chip lọc (Tất cả, Đang phát, Sắp có buổi, Có bản ghi) và lưới thẻ có bìa vuông màu theo lớp. Trang lớp: cột trái "Mục của lớp" (Trang chủ, Buổi học, Lịch) và mã lớp; trang chủ lớp có buổi đang phát, bản ghi mới nhất và học phần theo tuần. Không dùng dấu "·" ngăn cách, chấm trạng thái hay ký tự Unicode làm icon; icon vẽ bằng SVG trong `components/Icon.tsx`.
 
 - **Google Classroom / Microsoft Teams for Education:** app bar 56 px, tên sản phẩm và breadcrumb, tài khoản; lưới thẻ lớp khoảng 300 px với dải màu đặc theo hash id (sáu màu trầm). Thẻ hiển thị buổi LIVE, buổi sắp tới hoặc buổi gần nhất, trạng thái và mã lớp chỉ dành cho giáo viên. Tạo/tham gia lớp mở hộp thoại nhỏ.
 - **Canvas / Teams:** tiêu đề lớp và mã tham gia, tab “Buổi học”, danh sách dày vừa phải gồm thời gian, tiêu đề, ba trạng thái độc lập, nút vào phòng/xem lại. Tạo buổi học qua hộp thoại.

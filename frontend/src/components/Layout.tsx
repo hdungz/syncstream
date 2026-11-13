@@ -1,8 +1,17 @@
 import { useState } from "react";
-import { Link, Navigate, Outlet, useLocation } from "react-router-dom";
+import {
+  Link,
+  NavLink,
+  Navigate,
+  Outlet,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 import { errorMessage } from "../lib/errors";
 import { ErrorNotice, Loading } from "./Feedback";
+import { Icon } from "./Icon";
 
 export function Brand() {
   return (
@@ -14,6 +23,35 @@ export function Brand() {
       </span>
       <span>SyncStream</span>
     </Link>
+  );
+}
+
+/** Ô tìm lớp trên header: gõ là lọc ngay danh sách lớp ở trang chủ (tham số ?q=). */
+function ClassSearch() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [params] = useSearchParams();
+  const value = location.pathname === "/" ? (params.get("q") ?? "") : "";
+  return (
+    <form
+      className="top-search"
+      role="search"
+      onSubmit={(event) => event.preventDefault()}
+    >
+      <Icon name="search" size={18} />
+      <input
+        type="search"
+        aria-label="Tìm lớp học"
+        placeholder="Tìm lớp học"
+        value={value}
+        onChange={(event) => {
+          const q = event.target.value;
+          navigate(q ? `/?q=${encodeURIComponent(q)}` : "/", {
+            replace: location.pathname === "/",
+          });
+        }}
+      />
+    </form>
   );
 }
 
@@ -42,55 +80,70 @@ export function ProtectedLayout() {
         Đến nội dung chính
       </a>
       <header className="site-header">
-        <Brand />
-        <nav className="app-breadcrumb" aria-label="Điều hướng chính">
-          <Link to="/">Lớp học</Link>
-          {location.pathname.startsWith("/classes/") && (
-            <span>/ Chi tiết lớp</span>
-          )}
-          {sessionPage && <span>/ Buổi học</span>}
-        </nav>
-        <div className="account">
-          <span className="avatar" aria-hidden="true">
-            {auth.user.name
-              .split(" ")
-              .slice(-2)
-              .map((part) => part[0])
-              .join("")
-              .toLocaleUpperCase("vi")}
-          </span>
-          <div className="account-info">
-            <strong>{auth.user.name}</strong>
-            <span>
-              {auth.user.role === "teacher" ? "Giáo viên" : "Sinh viên"}
+        <div className="site-header-inner">
+          <Brand />
+          <ClassSearch />
+          <nav className="top-nav" aria-label="Điều hướng chính">
+            <NavLink
+              to="/"
+              className={() =>
+                location.pathname === "/" ||
+                location.pathname.startsWith("/classes/") ||
+                sessionPage
+                  ? "active"
+                  : ""
+              }
+            >
+              <Icon name="classes" size={18} />
+              Lớp học
+            </NavLink>
+            <NavLink to="/calendar">
+              <Icon name="calendar" size={18} />
+              Lịch học
+            </NavLink>
+          </nav>
+          <div className="account">
+            {import.meta.env.DEV && import.meta.env.VITE_MOCK === "1" && (
+              <label className="account-switch">
+                Xem thử
+                <select
+                  aria-label="Vai trò xem thử"
+                  value={auth.user.role}
+                  onChange={(event) => {
+                    const role =
+                      event.target.value === "teacher" ? "teacher" : "student";
+                    void import("../mock/fixtures").then((mock) =>
+                      mock.switchRole(role),
+                    );
+                  }}
+                >
+                  <option value="teacher">Giáo viên</option>
+                  <option value="student">Sinh viên</option>
+                </select>
+              </label>
+            )}
+            <span className="avatar" aria-hidden="true">
+              {auth.user.name
+                .split(" ")
+                .slice(-2)
+                .map((part) => part[0])
+                .join("")
+                .toLocaleUpperCase("vi")}
             </span>
+            <div className="account-info">
+              <strong>{auth.user.name}</strong>
+              <span>
+                {auth.user.role === "teacher" ? "Giáo viên" : "Sinh viên"}
+              </span>
+            </div>
+            <button
+              className="button ghost compact"
+              disabled={busy}
+              onClick={() => void logout()}
+            >
+              {busy ? "Đang thoát…" : "Đăng xuất"}
+            </button>
           </div>
-          {import.meta.env.DEV && import.meta.env.VITE_MOCK === "1" && (
-            <label className="account-switch">
-              Xem thử
-              <select
-                aria-label="Vai trò xem thử"
-                value={auth.user.role}
-                onChange={(event) => {
-                  const role =
-                    event.target.value === "teacher" ? "teacher" : "student";
-                  void import("../mock/fixtures").then((mock) =>
-                    mock.switchRole(role),
-                  );
-                }}
-              >
-                <option value="teacher">Giáo viên</option>
-                <option value="student">Sinh viên</option>
-              </select>
-            </label>
-          )}
-          <button
-            className="button ghost compact"
-            disabled={busy}
-            onClick={() => void logout()}
-          >
-            {busy ? "Đang thoát…" : "Đăng xuất"}
-          </button>
         </div>
       </header>
       <main

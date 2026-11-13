@@ -3,7 +3,14 @@ import { AuthProvider } from "./auth/AuthProvider";
 import { ProtectedLayout } from "./components/Layout";
 import { ConfirmPage, LoginPage, SignupPage } from "./pages/AuthPages";
 import { ClassesPage } from "./pages/ClassesPage";
-import { ClassPage } from "./pages/ClassPage";
+import {
+  ClassCalendar,
+  ClassSearch,
+  ClassHome,
+  ClassLayout,
+  ClassSessions,
+} from "./pages/ClassPage";
+import { CalendarPage } from "./pages/CalendarPage";
 import { SessionPage } from "./pages/SessionPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
@@ -17,7 +24,13 @@ export function App() {
           <Route path="/confirm" element={<ConfirmPage />} />
           <Route element={<ProtectedLayout />}>
             <Route path="/" element={<ClassesPage />} />
-            <Route path="/classes/:id" element={<ClassPage />} />
+            <Route path="/calendar" element={<CalendarPage />} />
+            <Route path="/classes/:id" element={<ClassLayout />}>
+              <Route index element={<ClassHome />} />
+              <Route path="sessions" element={<ClassSessions />} />
+              <Route path="calendar" element={<ClassCalendar />} />
+              <Route path="search" element={<ClassSearch />} />
+            </Route>
             <Route path="/sessions/:id" element={<SessionPage />} />
           </Route>
           <Route path="*" element={<NotFoundPage />} />

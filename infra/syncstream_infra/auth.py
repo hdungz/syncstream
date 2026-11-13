@@ -7,14 +7,18 @@ import aws_cdk as cdk
 from aws_cdk import aws_cognito as cognito
 from constructs import Construct
 
+from .config import CONFIG
+
 
 class AuthStack(cdk.Stack):
     def __init__(self, scope: Construct, construct_id: str, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
+        is_dev = CONFIG.stage == "dev"
+
         self.user_pool = cognito.UserPool(
             self, "Users",
-            user_pool_name="syncstream-dev",
+            user_pool_name=CONFIG.name_prefix,
             self_sign_up_enabled=True,
             sign_in_aliases=cognito.SignInAliases(email=True),
             auto_verify=cognito.AutoVerifiedAttrs(email=True),
@@ -22,7 +26,7 @@ class AuthStack(cdk.Stack):
             password_policy=cognito.PasswordPolicy(min_length=8, require_digits=True, require_lowercase=True,
                                                    require_uppercase=False, require_symbols=False),
             account_recovery=cognito.AccountRecovery.EMAIL_ONLY,
-            removal_policy=cdk.RemovalPolicy.RETAIN,
+            removal_policy=cdk.RemovalPolicy.RETAIN if is_dev else cdk.RemovalPolicy.DESTROY,
         )
         for name, desc in (("teacher", "Giao vien: tao lop, tao buoi, phat"), ("student", "Hoc sinh: ghi danh, xem, hoi")):
             cognito.CfnUserPoolGroup(self, f"Group{name.title()}", user_pool_id=self.user_pool.user_pool_id,
@@ -30,7 +34,7 @@ class AuthStack(cdk.Stack):
 
         self.web_client = self.user_pool.add_client(
             "Web",
-            user_pool_client_name="syncstream-web",
+            user_pool_client_name="syncstream-web" if is_dev else f"{CONFIG.name_prefix}-web",
             generate_secret=False,
             auth_flows=cognito.AuthFlow(user_srp=True, user_password=True),
             access_token_validity=cdk.Duration.hours(1),

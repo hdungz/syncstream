@@ -127,7 +127,104 @@ const sessions: Model<"SessionOut">[] = [
     status: status("SCHEDULED", "NONE", "NOT_STARTED"),
     chapters: [],
   },
+  // Thêm vài buổi rải theo tuần (tính từ hôm nay) để lịch và học phần có nội dung khi xem thử.
+  ...(
+    [
+      ["cloud-w7", "cloud", "Tuần 7: Mạng riêng ảo và bảo mật", -14, "READY"],
+      ["cloud-w6", "cloud", "Tuần 6: Lưu trữ đối tượng và CDN", -21, "READY"],
+      ["cloud-w11", "cloud", "Tuần 11: Serverless và hàng đợi", 7, "SCHEDULED"],
+      ["web-w7", "web", "Tuần 7: REST API và kiểm thử", -6, "READY"],
+      ["web-w9", "web", "Tuần 9: Triển khai ứng dụng web", 2, "SCHEDULED"],
+      ["data-w8", "data", "Tuần 8: Giao dịch và khóa", -3, "READY"],
+      ["data-w10", "data", "Tuần 10: Sao lưu và phục hồi", 5, "SCHEDULED"],
+    ] as const
+  ).map(([id, class_id, title, days, kind]): Model<"SessionOut"> => ({
+    id,
+    class_id,
+    title,
+    scheduled_at: new Date(
+      Math.floor((Date.now() + days * 86_400_000) / 3_600_000) * 3_600_000,
+    ).toISOString(),
+    status:
+      kind === "READY"
+        ? status("ENDED", "RECORDED", "READY")
+        : status("SCHEDULED", "NONE", "NOT_STARTED"),
+    duration_s: kind === "READY" ? 3000 : undefined,
+    summary:
+      kind === "READY"
+        ? `Tóm tắt tự động của buổi "${title}": các khái niệm chính, ví dụ minh họa và bài tập cuối buổi.`
+        : undefined,
+    chapters:
+      kind === "READY"
+        ? [
+            { start_s: 0, title: "Giới thiệu" },
+            { start_s: 900, title: "Nội dung chính" },
+            { start_s: 2400, title: "Bài tập" },
+          ]
+        : [],
+  })),
 ];
+const demoChunks = [
+  {
+    no: 1,
+    start_s: 0,
+    end_s: 420,
+    text: "Hôm nay chúng ta tìm hiểu kiến trúc ba tầng. Tách biệt giao diện, nghiệp vụ và dữ liệu giúp mỗi phần có thể được triển khai và mở rộng độc lập.",
+  },
+  {
+    no: 2,
+    start_s: 420,
+    end_s: 1080,
+    text: "Bộ cân bằng tải tiếp nhận yêu cầu và phân phối đến các máy chủ đang hoạt động. Kiểm tra sức khỏe giúp loại bỏ máy chủ gặp sự cố khỏi nhóm nhận yêu cầu.",
+  },
+  {
+    no: 3,
+    start_s: 1080,
+    end_s: 2100,
+    text: "Tự động mở rộng dựa trên chỉ số sử dụng tài nguyên. Hãy chọn một chỉ số phù hợp với ứng dụng, đặt ngưỡng mục tiêu và theo dõi thời gian khởi động máy chủ.",
+  },
+  {
+    no: 4,
+    start_s: 2100,
+    end_s: 3200,
+    text: "Bài tập: vẽ kiến trúc ứng dụng ba tầng, xác định điểm lỗi đơn và đề xuất cách cải thiện khả năng phục hồi.",
+  },
+];
+
+function fold(text: string) {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase();
+}
+
+/** Giả lập /search: tìm không phân biệt dấu trong bản ghi lời mẫu của các buổi READY của lớp. */
+function search(classId: string, q: string): Model<"SearchOut"> {
+  const needle = fold(q.trim());
+  const hits = sessions
+    .filter(
+      (s) => s.class_id === classId && s.status.processing_status === "READY",
+    )
+    .flatMap((s) =>
+      demoChunks
+        .filter((c) => fold(c.text).includes(needle))
+        .map((c) => {
+          const at = fold(c.text).indexOf(needle);
+          const snippet = `${c.text.slice(0, at)}<b>${c.text.slice(at, at + needle.length)}</b>${c.text.slice(at + needle.length)}`;
+          return {
+            session_id: s.id,
+            session_title: s.title,
+            chunk_no: c.no,
+            start_s: c.start_s,
+            snippet,
+            rank: 1,
+          };
+        }),
+    );
+  return { q, hits };
+}
+
 export function request(url: string, method: string, body: unknown): unknown {
   const input = (body ?? {}) as Record<string, string>;
   if (url === "/api/classes/join") {
@@ -157,6 +254,12 @@ export function request(url: string, method: string, body: unknown): unknown {
       join_code: getRole() === "teacher" ? c.join_code : undefined,
     }));
   }
+  const searchMatch = url.match(/^\/api\/classes\/([^/]+)\/search\?(.*)$/);
+  if (searchMatch)
+    return search(
+      searchMatch[1],
+      new URLSearchParams(searchMatch[2]).get("q") ?? "",
+    );
   const classMatch = url.match(/^\/api\/classes\/([^/]+)\/sessions$/);
   if (classMatch) {
     if (method === "post") {
@@ -197,6 +300,12 @@ export function request(url: string, method: string, body: unknown): unknown {
         stream_key: `${fixtureMarker}-stream-key`,
       };
     case "playback":
+      if (session.status.recording_status === "RECORDED")
+        return {
+          mode: "replay",
+          url: "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
+          expires_at: new Date(Date.now() + 7200000).toISOString(),
+        };
       return {
         mode: "live",
         url: "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
@@ -215,32 +324,7 @@ export function request(url: string, method: string, body: unknown): unknown {
       return {
         session_id: session.id,
         duration_s: 3200,
-        chunks: [
-          {
-            no: 1,
-            start_s: 0,
-            end_s: 420,
-            text: "Hôm nay chúng ta tìm hiểu kiến trúc ba tầng. Tách biệt giao diện, nghiệp vụ và dữ liệu giúp mỗi phần có thể được triển khai và mở rộng độc lập.",
-          },
-          {
-            no: 2,
-            start_s: 420,
-            end_s: 1080,
-            text: "Bộ cân bằng tải tiếp nhận yêu cầu và phân phối đến các máy chủ đang hoạt động. Kiểm tra sức khỏe giúp loại bỏ máy chủ gặp sự cố khỏi nhóm nhận yêu cầu.",
-          },
-          {
-            no: 3,
-            start_s: 1080,
-            end_s: 2100,
-            text: "Tự động mở rộng dựa trên chỉ số sử dụng tài nguyên. Hãy chọn một chỉ số phù hợp với ứng dụng, đặt ngưỡng mục tiêu và theo dõi thời gian khởi động máy chủ.",
-          },
-          {
-            no: 4,
-            start_s: 2100,
-            end_s: 3200,
-            text: "Bài tập: vẽ kiến trúc ứng dụng ba tầng, xác định điểm lỗi đơn và đề xuất cách cải thiện khả năng phục hồi.",
-          },
-        ],
+        chunks: demoChunks,
       };
     default:
       throw new AppError("Chức năng chưa có dữ liệu xem trước.", 404);

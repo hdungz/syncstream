@@ -153,14 +153,104 @@ describe("isolated mock preview", () => {
     ).toBeNull();
   });
 
-  it("shows READY materials and changes the selected chapter without starting replay", async () => {
+  it("shows READY materials with the replay player and jumps by chapter", async () => {
     open("/sessions/ready");
     await screen.findByRole("heading", { name: "Tóm tắt bài giảng" });
     await screen.findByText(/Hôm nay chúng ta tìm hiểu kiến trúc ba tầng/);
+    await screen.findByLabelText("Bản ghi buổi học");
     const chapter = screen.getByRole("button", { name: /07:00 Cân bằng tải/ });
     fireEvent.click(chapter);
     expect(chapter.getAttribute("aria-current")).toBe("true");
-    expect(document.querySelector("video")).toBeNull();
-    expect(screen.getByText("Bản xem lại sẽ có ở giai đoạn 2")).toBeDefined();
+    // Đoạn bản ghi lời bắt đầu ở 07:00 trở thành đoạn đang xem.
+    expect(
+      screen
+        .getByRole("button", { name: /Bộ cân bằng tải tiếp nhận yêu cầu/ })
+        .getAttribute("aria-current"),
+    ).toBe("true");
+    expect(screen.queryByText(/giai đoạn 2/)).toBeNull();
+  });
+
+  it("class catalog filters by chip and by the header search", async () => {
+    open("/");
+    await screen.findByRole("heading", { name: "Lớp học", level: 1 });
+    await screen.findAllByRole("list", { name: "Tổng quan lớp" });
+    expect(screen.queryByText("Việc cần làm")).toBeNull();
+    // Test đầu file đã tạo thêm một lớp trong bộ nhớ mock, nên đếm "ít nhất 3".
+    const cards = () => screen.getAllByRole("list", { name: "Tổng quan lớp" });
+    expect(cards().length).toBeGreaterThanOrEqual(3);
+    const all = cards().length;
+    fireEvent.click(screen.getByRole("button", { name: "Có bản ghi" }));
+    expect(
+      screen
+        .getByRole("button", { name: "Có bản ghi" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(cards().length).toBeLessThan(all);
+    fireEvent.click(screen.getByRole("button", { name: "Tất cả" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Tìm lớp học" }), {
+      target: { value: "co so du lieu" },
+    });
+    await waitFor(() => expect(cards().length).toBe(1));
+    expect(
+      screen.getByRole("heading", { name: "Cơ sở dữ liệu" }),
+    ).toBeDefined();
+    expect(
+      screen.getByRole("navigation", { name: "Điều hướng chính" }).textContent,
+    ).toContain("Lịch");
+    expect(document.body.textContent).not.toContain("·");
+  });
+
+  it("class home groups sessions into weekly modules with a course menu", async () => {
+    open("/classes/cloud");
+    await screen.findByRole("heading", { name: "Học phần theo tuần" });
+    const menu = screen.getByRole("navigation", { name: "Mục của lớp" });
+    expect(menu.textContent).toContain("Trang chủ");
+    expect(menu.textContent).toContain("Buổi học");
+    expect(
+      screen.getByRole("heading", { name: /Tuần 8: Kiến trúc ứng dụng/ }),
+    ).toBeDefined();
+    expect(
+      screen.getAllByText(/^Tuần \d{2}\/\d{2} – \d{2}\/\d{2}/).length,
+    ).toBeGreaterThan(1);
+    fireEvent.click(screen.getByRole("link", { name: /^Buổi học/ }));
+    await screen.findByRole("table", { name: "Danh sách buổi học" });
+  });
+
+  it("calendar shows a month grid with sessions from every class", async () => {
+    open("/calendar");
+    await screen.findByRole("heading", { name: "Lịch học" });
+    const grid = await screen.findByRole("grid");
+    expect(grid.querySelectorAll(".calendar-event").length).toBeGreaterThan(0);
+    expect(
+      screen.getByRole("list", { name: "Chú thích màu lớp" }).textContent,
+    ).toContain("Cơ sở dữ liệu");
+    const title = screen.getByRole("grid").getAttribute("aria-label");
+    fireEvent.click(screen.getByRole("button", { name: "Tháng sau" }));
+    expect(screen.getByRole("grid").getAttribute("aria-label")).not.toBe(title);
+  });
+  it("class search finds transcript text without accents and links to the timestamp", async () => {
+    open("/classes/cloud/search");
+    await screen.findByRole("heading", { name: "Tìm trong bản ghi lời" });
+    fireEvent.change(screen.getByLabelText("Từ khóa"), {
+      target: { value: "can bang tai" },
+    });
+    fireEvent.submit(
+      screen.getByRole("search", { name: "Tìm trong bản ghi lời" }),
+    );
+    const results = await screen.findByRole("list", {
+      name: "Kết quả tìm kiếm",
+    });
+    const link = results.querySelector("a")!;
+    expect(link.getAttribute("href")).toMatch(/^\/sessions\/ready\?t=420$/);
+    expect(results.querySelector("mark")?.textContent).toBe("cân bằng tải");
+    fireEvent.click(link);
+    await screen.findByRole("heading", { name: "Tóm tắt bài giảng" });
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("button", { name: /Bộ cân bằng tải tiếp nhận yêu cầu/ })
+          .getAttribute("aria-current"),
+      ).toBe("true"),
+    );
   });
 });

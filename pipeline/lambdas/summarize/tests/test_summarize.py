@@ -98,6 +98,27 @@ def test_short_lecture_allows_fewer_chapters(summarize, monkeypatch):
     assert summarize.handler({"session_id": "abc"}, None) == {"chapters": 2}
 
 
+def test_chapter_count_scales_with_length(summarize):
+    assert summarize.chapter_bounds(2) == (2, 2)
+    assert summarize.chapter_bounds(14) == (3, 4)      # bài 7 phút
+    assert summarize.chapter_bounds(120) == (3, 12)    # bài 60 phút
+
+
+def test_duplicate_start_chunk_is_merged(summarize):
+    out = summarize.validate({"summary": "S", "chapters": [
+        {"title": "A", "start_chunk": 0}, {"title": "B", "start_chunk": 5},
+        {"title": "B2", "start_chunk": 5}, {"title": "C", "start_chunk": 10}]}, 14)
+    assert out["chapters"] == [{"title": "A", "start_chunk": 0}, {"title": "B", "start_chunk": 5},
+                               {"title": "C", "start_chunk": 10}]
+
+
+def test_decreasing_start_chunk_still_rejected(summarize):
+    with pytest.raises(summarize.InvalidModelOutput):
+        summarize.validate({"summary": "S", "chapters": [
+            {"title": "A", "start_chunk": 0}, {"title": "B", "start_chunk": 6},
+            {"title": "C", "start_chunk": 3}]}, 14)
+
+
 # --- Lớp gọi model: API kiểu OpenAI qua một server HTTP cục bộ ---
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -141,6 +162,12 @@ def test_openai_compatible_call(server):
 def test_http_errors_map_to_named_errors(server, status, error):
     Handler.status, Handler.body = status, b'{"error": "x"}'
     with pytest.raises(getattr(server, error)):
+        server.complete_json("sys", "user")
+
+
+def test_other_4xx_keeps_response_detail(server):
+    Handler.status, Handler.body = 400, b'{"error": "model not supported"}'
+    with pytest.raises(server.LlmBadRequest, match="HTTP 400: .*model not supported"):
         server.complete_json("sys", "user")
 
 
