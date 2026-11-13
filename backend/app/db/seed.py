@@ -44,6 +44,9 @@ def seed(db: Session) -> None:
         scheduled_at=now - timedelta(days=2), session_status=SessionStatus.ENDED,
         recording_status=RecordingStatus.RECORDED, processing_status=ProcessingStatus.READY,
         updated_at=now - timedelta(days=2), duration_s=239.5,
+        # Kênh và bản ghi giả, đúng định dạng IVS, để /playback ký được cookie xem lại (S2.07).
+        channel_arn="arn:aws:ivs:ap-south-1:000000000000:channel/demoReady0001",
+        recording_prefix="ivs/v1/000000000000/demoReady0001/2026/11/9/10/0/demoRec0001/",
         summary="Buổi học giới thiệu Auto Scaling gồm launch template, Auto Scaling group và scaling policy; "
                 "so sánh target tracking với step scaling và vai trò của CloudWatch alarm.",
         chapters=[
