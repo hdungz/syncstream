@@ -166,7 +166,8 @@ class PipelineStack(cdk.Stack):
             log_retention=logs.RetentionDays.ONE_WEEK,
         )
         self.transcribe_step.add_to_role_policy(iam.PolicyStatement(
-            actions=["transcribe:StartTranscriptionJob", "transcribe:GetTranscriptionJob", "transcribe:DeleteTranscriptionJob"],
+            actions=["transcribe:StartTranscriptionJob", "transcribe:GetTranscriptionJob", "transcribe:DeleteTranscriptionJob",
+                     "transcribe:TagResource"],
             resources=[f"arn:aws:transcribe:{self.region}:{self.account}:transcription-job/ss-*"],
         ))
         self.transcribe_step.add_to_role_policy(iam.PolicyStatement(
