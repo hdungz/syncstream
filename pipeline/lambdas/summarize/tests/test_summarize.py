@@ -144,6 +144,12 @@ def test_http_errors_map_to_named_errors(server, status, error):
         server.complete_json("sys", "user")
 
 
+def test_other_4xx_keeps_response_detail(server):
+    Handler.status, Handler.body = 400, b'{"error": "model not supported"}'
+    with pytest.raises(server.LlmBadRequest, match="HTTP 400: .*model not supported"):
+        server.complete_json("sys", "user")
+
+
 def test_rate_limit_propagates_from_handler(server, summarize, capsys):
     Handler.status, Handler.body = 429, b"slow down"
     with pytest.raises(server.LlmRateLimited) as info:

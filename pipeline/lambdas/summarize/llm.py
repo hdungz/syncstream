@@ -10,6 +10,7 @@ Lỗi được đổi thành các loại mà state machine retry theo tên (Ki�
   LlmRateLimited   bị giới hạn tốc độ (HTTP 429, Bedrock ThrottlingException)
   LlmUnavailable   lỗi mạng, hết giờ, 5xx
   LlmAuthError     key sai hoặc hết quyền: không retry, execution FAILED ngay để người vận hành sửa key
+  LlmBadRequest    4xx khác (model, tham số hay nội dung bị từ chối): không retry, giữ nội dung lỗi để sửa
 """
 
 import json
@@ -35,6 +36,10 @@ class LlmUnavailable(Exception):
 
 
 class LlmAuthError(Exception):
+    pass
+
+
+class LlmBadRequest(Exception):
     pass
 
 
@@ -66,7 +71,7 @@ def _openai(system, user, model):
             raise LlmAuthError(f"HTTP {e.code}: {detail}") from e
         if e.code >= 500 or e.code == 408:
             raise LlmUnavailable(f"HTTP {e.code}: {detail}") from e
-        raise
+        raise LlmBadRequest(f"HTTP {e.code}: {detail}") from e
     except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
         raise LlmUnavailable(str(e)) from e
     try:
