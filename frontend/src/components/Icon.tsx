@@ -42,6 +42,13 @@ const paths = {
     </>
   ),
   plus: <path d="M12 5v14M5 12h14" />,
+  image: (
+    <>
+      <rect x="4" y="5" width="16" height="14" rx="2" />
+      <circle cx="9" cy="10" r="1.5" />
+      <path d="m20 16-4.5-4.5L7 19" />
+    </>
+  ),
 };
 
 export type IconName = keyof typeof paths;

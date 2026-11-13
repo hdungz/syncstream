@@ -161,11 +161,18 @@ class AskTurn(BaseModel):
     answer: str | None = Field(None, max_length=2000)
 
 
+class AskFrame(BaseModel):
+    """Khung hình video tại chỗ đang xem, web chụp từ trình phát lúc gửi câu hỏi. Không lưu lại."""
+    format: Literal["jpeg"] = "jpeg"
+    data: str = Field(max_length=2_100_000, description="Ảnh JPEG mã hóa base64, tối đa 1,5 MB sau khi giải mã")
+
+
 class AskIn(BaseModel):
     question: str = Field(min_length=3, max_length=500, examples=["Target tracking khác step scaling thế nào?"])
     position_s: float | None = Field(None, ge=0, description="Vị trí đang xem (giây); các đoạn quanh đó luôn được "
                                                              "gửi kèm để hỏi được \"đoạn này\", \"công thức vừa rồi\"")
     history: list[AskTurn] = Field([], max_length=4, description="Tối đa 4 lượt hỏi đáp gần nhất, cho câu hỏi nối tiếp")
+    frame: AskFrame | None = Field(None, description="Khung hình đang xem, để đọc bảng, slide, công thức trên hình")
 
 
 class Citation(BaseModel):

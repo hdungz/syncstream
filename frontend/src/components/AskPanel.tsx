@@ -5,7 +5,7 @@ import { timestamp } from "../lib/format";
 import { Icon } from "./Icon";
 
 type Message =
-  | { role: "student"; text: string; at: number }
+  | { role: "student"; text: string; at: number; frame?: string | null }
   | { role: "assistant"; answer: Model<"AskOut"> };
 
 const SUGGESTIONS = [
@@ -22,16 +22,24 @@ export function AskPanel({
   sessionId,
   position,
   onJump,
+  captureFrame,
 }: {
   sessionId: string;
   position: number;
   onJump: (seconds: number) => void;
+  /** Chụp khung hình video đang hiện (JPEG base64) để trợ giảng đọc bảng, slide; null nếu chưa có hình. */
+  captureFrame?: () => string | null;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const [failed, setFailed] = useState<{ text: string; at: number }>();
+  const [failed, setFailed] = useState<{
+    text: string;
+    at: number;
+    frame: string | null;
+  }>();
+  const [withFrame, setWithFrame] = useState(true);
   const log = useRef<HTMLDivElement>(null);
   const abort = useRef<AbortController>();
 
@@ -51,11 +59,30 @@ export function AskPanel({
     return turns.slice(-4);
   }
 
-  async function send(text: string, at = position) {
+  async function send(
+    text: string,
+    at = position,
+    frame: string | null | undefined = undefined,
+  ) {
     const question = text.trim();
     if (question.length < 3 || pending) return;
+    // Chụp đúng lúc bấm gửi; "Hỏi lại" dùng lại ảnh của lần trước.
+    const image =
+      frame !== undefined
+        ? frame
+        : withFrame
+          ? (captureFrame?.() ?? null)
+          : null;
     const turns = history();
-    setMessages((list) => [...list, { role: "student", text: question, at }]);
+    setMessages((list) => [
+      ...list,
+      {
+        role: "student",
+        text: question,
+        at,
+        frame: withFrame || frame ? image : undefined,
+      },
+    ]);
     setDraft("");
     setError("");
     setFailed(undefined);
@@ -64,7 +91,12 @@ export function AskPanel({
     try {
       const answer = await api.ask(
         sessionId,
-        { question, position_s: at, history: turns },
+        {
+          question,
+          position_s: at,
+          history: turns,
+          ...(image ? { frame: { format: "jpeg" as const, data: image } } : {}),
+        },
         abort.current.signal,
       );
       setMessages((list) => [...list, { role: "assistant", answer }]);
@@ -72,7 +104,7 @@ export function AskPanel({
       if (abort.current.signal.aborted) return;
       // Bỏ câu hỏi vừa thêm để "Hỏi lại" không lặp tin nhắn.
       setMessages((list) => list.slice(0, -1));
-      setFailed({ text: question, at });
+      setFailed({ text: question, at, frame: image });
       setError(
         reason instanceof Error
           ? reason.message
@@ -122,8 +154,18 @@ export function AskPanel({
         {messages.map((message, index) =>
           message.role === "student" ? (
             <div className="bubble student" key={index}>
+              {message.frame && (
+                <img
+                  className="bubble-frame"
+                  src={`data:image/jpeg;base64,${message.frame}`}
+                  alt={`Khung hình tại ${timestamp(message.at)}`}
+                />
+              )}
               <p>{message.text}</p>
-              <span className="bubble-meta">tại {timestamp(message.at)}</span>
+              <span className="bubble-meta">
+                tại {timestamp(message.at)}
+                {message.frame === null && " · chưa chụp được khung hình"}
+              </span>
             </div>
           ) : (
             <div
@@ -170,11 +212,25 @@ export function AskPanel({
             <button
               type="button"
               className="link-button"
-              onClick={() => void send(failed.text, failed.at)}
+              onClick={() => void send(failed.text, failed.at, failed.frame)}
             >
               Hỏi lại
             </button>
           )}
+        </div>
+      )}
+      {captureFrame && (
+        <div className="assistant-options">
+          <button
+            type="button"
+            className="chip frame-toggle"
+            aria-pressed={withFrame}
+            onClick={() => setWithFrame((on) => !on)}
+            title="Trợ giảng xem được bảng, slide, công thức đang hiện trên video"
+          >
+            <Icon name="image" size={14} />
+            Gửi kèm khung hình đang xem
+          </button>
         </div>
       )}
       <form

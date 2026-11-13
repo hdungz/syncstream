@@ -525,3 +525,28 @@ def test_ask_returns_503_when_llm_fails(fake_aws):
     fake_aws.llm.error = TimeoutError("chậm")
     r = client.post(f"/api/sessions/{sid}/ask", json={"question": "đoạn này nói gì", "position_s": 0}, headers=S)
     assert r.status_code == 503
+
+
+def test_ask_sends_current_frame_to_llm(fake_aws):
+    import base64
+
+    sid, chunks = _ready_session()
+    jpeg = b"\xff\xd8\xff\xe0" + b"0" * 100
+    fake_aws.llm.answer = json.dumps({"answer": "Trên bảng là E = kq/r².", "cited_chunks": [chunks[0]["no"]]})
+    body = client.post(f"/api/sessions/{sid}/ask", json={
+        "question": "công thức trên bảng là gì", "position_s": chunks[0]["start_s"],
+        "frame": {"format": "jpeg", "data": base64.b64encode(jpeg).decode()},
+    }, headers=S).json()
+    assert body["grounded"]
+    assert fake_aws.llm.images[0] == [jpeg]
+    assert "ảnh khung hình video tại" in fake_aws.llm.prompts[0]
+
+
+@pytest.mark.parametrize("data", ["không-phải-base64!!", "iVBORw0KGgo="])  # base64 sai, PNG thay vì JPEG
+def test_ask_rejects_invalid_frame(fake_aws, data):
+    sid, _ = _ready_session()
+    r = client.post(f"/api/sessions/{sid}/ask", json={
+        "question": "công thức trên bảng là gì", "position_s": 0, "frame": {"format": "jpeg", "data": data},
+    }, headers=S)
+    assert r.status_code == 422
+    assert fake_aws.llm.prompts == []

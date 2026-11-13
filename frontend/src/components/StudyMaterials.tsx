@@ -60,7 +60,12 @@ export function StudyMaterials({
           onTime={setPosition}
         />
       </div>
-      <AskPanel sessionId={sessionId} position={position} onJump={jump} />
+      <AskPanel
+        sessionId={sessionId}
+        position={position}
+        onJump={jump}
+        captureFrame={() => player.current?.captureFrame() ?? null}
+      />
       <div className="study-main">
         <article
           className="panel chapter-panel"

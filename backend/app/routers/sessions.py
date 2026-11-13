@@ -175,7 +175,11 @@ def ask(session_id: UUID, body: AskIn, user: CurrentUser, db: Database, aws: Aws
     if s.processing_status != ProcessingStatus.READY:
         raise HTTPException(status.HTTP_409_CONFLICT, "Bản ghi lời chưa sẵn sàng")
     try:
-        return ask_ai.ask(db, aws, s, body)
+        frame = ask_ai.decode_frame(body)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    try:
+        return ask_ai.ask(db, aws, s, body, frame)
     except Exception as exc:  # noqa: BLE001 - lỗi LLM (hết giờ, throttle, JSON sai) đều cho gửi lại
         logger.warning("ask_llm_failed session=%s error=%s", session_id, type(exc).__name__)
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,

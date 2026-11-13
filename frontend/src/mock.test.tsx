@@ -186,6 +186,13 @@ describe("isolated mock preview", () => {
       expect(log.textContent).toContain("Bộ cân bằng tải tiếp nhận yêu cầu"),
     );
     expect(log.textContent).toContain("tại 07:00");
+    // Mặc định gửi kèm khung hình; video trong jsdom chưa có hình nên báo chưa chụp được.
+    expect(
+      screen
+        .getByRole("button", { name: "Gửi kèm khung hình đang xem" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(log.textContent).toContain("chưa chụp được khung hình");
     // Tua về đầu rồi bấm dẫn nguồn: video và bản ghi lời quay lại 07:00.
     fireEvent.click(
       screen.getByRole("button", { name: /00:00 Mục tiêu và kiến trúc/ }),

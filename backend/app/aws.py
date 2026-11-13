@@ -203,7 +203,7 @@ class AwsGateway:
                 self._names.popitem(last=False)
         return name
 
-    def llm_json(self, system: str, user: str) -> str:
+    def llm_json(self, system: str, user: str, images: list[bytes] | None = None) -> str:
         """Gọi LLM trên Bedrock (Converse) một lần, trả chuỗi trả lời. Model lấy từ `LLM_MODEL` (inference profile);
         không đặt thì coi như tắt (chạy ở máy, kiểm thử). Lỗi để người gọi xử lý: tìm kiếm vẫn trả kết quả full-text."""
         model = os.environ.get("LLM_MODEL")
@@ -220,7 +220,10 @@ class AwsGateway:
             client = self._clients["bedrock-runtime"]
         result = client.converse(
             modelId=model, system=[{"text": system}],
-            messages=[{"role": "user", "content": [{"text": user}]}],
+            messages=[{"role": "user", "content": [
+                *({"image": {"format": "jpeg", "source": {"bytes": image}}} for image in images or []),
+                {"text": user},
+            ]}],
             inferenceConfig={"temperature": 0.1, "maxTokens": 1200},
         )
         return "".join(part.get("text", "") for part in result["output"]["message"]["content"])

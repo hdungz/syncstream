@@ -220,6 +220,23 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AskFrame
+         * @description Khung hình video tại chỗ đang xem, web chụp từ trình phát lúc gửi câu hỏi. Không lưu lại.
+         */
+        AskFrame: {
+            /**
+             * Format
+             * @default jpeg
+             * @constant
+             */
+            format: "jpeg";
+            /**
+             * Data
+             * @description Ảnh JPEG mã hóa base64, tối đa 1,5 MB sau khi giải mã
+             */
+            data: string;
+        };
         /** AskIn */
         AskIn: {
             /**
@@ -238,6 +255,8 @@ export interface components {
              * @default []
              */
             history: components["schemas"]["AskTurn"][];
+            /** @description Khung hình đang xem, để đọc bảng, slide, công thức trên hình */
+            frame?: components["schemas"]["AskFrame"] | null;
         };
         /** AskOut */
         AskOut: {

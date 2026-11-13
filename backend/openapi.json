@@ -1173,6 +1173,28 @@
   },
   "components": {
     "schemas": {
+      "AskFrame": {
+        "properties": {
+          "format": {
+            "type": "string",
+            "const": "jpeg",
+            "title": "Format",
+            "default": "jpeg"
+          },
+          "data": {
+            "type": "string",
+            "maxLength": 2100000,
+            "title": "Data",
+            "description": "Ảnh JPEG mã hóa base64, tối đa 1,5 MB sau khi giải mã"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "AskFrame",
+        "description": "Khung hình video tại chỗ đang xem, web chụp từ trình phát lúc gửi câu hỏi. Không lưu lại."
+      },
       "AskIn": {
         "properties": {
           "question": {
@@ -1206,6 +1228,17 @@
             "title": "History",
             "description": "Tối đa 4 lượt hỏi đáp gần nhất, cho câu hỏi nối tiếp",
             "default": []
+          },
+          "frame": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AskFrame"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Khung hình đang xem, để đọc bảng, slide, công thức trên hình"
           }
         },
         "type": "object",
