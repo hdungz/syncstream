@@ -146,22 +146,14 @@ function SessionContent({
         />
         {info}
         <ErrorNotice message={error} />
-        <StudyMaterials sessionId={session.id}>
-          {user && (
-            <details className="ready-chat">
-              <summary>Trò chuyện</summary>
-              <ChatPanel
-                sessionId={session.id}
-                userId={user.id}
-                teacher={teacher}
-              />
-            </details>
-          )}
-        </StudyMaterials>
+        {/* Buổi đã kết thúc: phòng chat bị xóa sau khi ghi hình xong (S2.09), nên không hiện khung trò chuyện. */}
+        <StudyMaterials sessionId={session.id} />
       </div>
     );
   return (
-    <div className="watch-grid">
+    <div
+      className={`watch-grid${status.session_status === "ENDED" ? " no-chat" : ""}`}
+    >
       <section className="watch-main" aria-label="Bài giảng">
         <div className="session-player">
           {status.session_status === "LIVE" ? (
@@ -216,7 +208,7 @@ function SessionContent({
           </p>
         )}
       </section>
-      {user && (
+      {user && status.session_status !== "ENDED" && (
         <ChatPanel sessionId={session.id} userId={user.id} teacher={teacher} />
       )}
     </div>

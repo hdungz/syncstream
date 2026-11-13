@@ -459,3 +459,30 @@ def test_cleanup_keeps_young_or_unmanaged_channels(lambdas):
 
     assert deleted == []
     assert L.ivs.deleted_channels == []
+
+def test_cleanup_marks_session_and_does_not_delete_again(lambdas):
+    """Lần chạy sau không gọi DeleteChannel/DeleteRoom lại cho buổi đã dọn (ivs_cleaned_at)."""
+    L = lambdas
+    room_arn = "arn:aws:ivschat:us-west-2:123456789012:room/test-room"
+    setcols(L, recording_status="RECORDED", chat_room_arn=room_arn)
+
+    L.reconciler.cleanup_recorded_resources(L.row.db)
+    assert snap(L)["ivs_cleaned_at"] is not None
+    assert snap(L)["channel_arn"] == CHANNEL_ARN  # Giữ lại cho API xem lại.
+
+    assert L.reconciler.cleanup_recorded_resources(L.row.db) == {}
+    assert L.ivs.deleted_channels == [CHANNEL_ARN]
+    assert L.ivschat.deleted_rooms == [room_arn]
+
+
+def test_cleanup_is_not_counted_as_reconciler_fix(lambdas, capsys):
+    """Dọn kênh là việc thường lệ: không cộng vào ReconcilerFixes (metric có alarm gửi email khi > 0)."""
+    L = lambdas
+    setcols(L, recording_status="RECORDED", processing_status="READY",
+            chat_room_arn="arn:aws:ivschat:us-west-2:123456789012:room/test-room")
+
+    result = L.reconciler.handler({}, None)
+
+    assert result["fixed"] == {}
+    assert str(L.id) in result["cleanup"]["recorded"]
+    assert '"ReconcilerFixes": 0' in capsys.readouterr().out

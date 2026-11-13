@@ -397,9 +397,12 @@ class PipelineStack(cdk.Stack):
             actions=["states:DescribeExecution", "states:GetExecutionHistory"], resources=[pipeline_exec_arn]))
         self.reconciler.add_to_role_policy(iam.PolicyStatement(
             actions=["ivs:GetStream", "ivs:StopStream", "ivs:ListChannels", "ivs:DeleteChannel",
-                     "ivs:ListStreamKeys", "ivs:DeleteStreamKey"],
+                     "ivs:ListStreamKeys", "ivs:DeleteStreamKey", "ivs:ListTagsForResource"],
             resources=[f"arn:aws:ivs:{self.region}:{self.account}:*"],
         ))
+        # S2.09: xóa phòng chat của buổi đã RECORDED (kênh xóa bằng ivs:DeleteChannel ở trên).
+        self.reconciler.add_to_role_policy(iam.PolicyStatement(
+            actions=["ivschat:DeleteRoom"], resources=[f"arn:aws:ivschat:{self.region}:{self.account}:room/*"]))
 
         scheduler_role = iam.Role(
             self, "ReconcilerSchedulerRole", role_name=f"{prefix}-reconciler-scheduler",
