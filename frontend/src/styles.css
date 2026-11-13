@@ -2066,6 +2066,40 @@ dialog::backdrop {
 .search-hit-text {
   line-height: 1.7;
 }
+.search-moments {
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.search-moment {
+  display: grid;
+  gap: 6px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--tint-strong);
+  border-left: 4px solid var(--primary);
+  background: var(--surface);
+  color: var(--text);
+  transition: background-color 150ms ease-out;
+}
+.search-moment:hover {
+  text-decoration: none;
+  background: var(--tint);
+}
+.search-moment-title {
+  font-size: 1.05rem;
+}
+.search-note {
+  margin: 0 0 12px;
+}
+.search-all > summary {
+  cursor: pointer;
+  margin-bottom: 10px;
+  color: var(--primary);
+  font-weight: 600;
+}
 .search-hit mark {
   background: #fde68a;
   color: inherit;

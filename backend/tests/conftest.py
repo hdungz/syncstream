@@ -7,6 +7,8 @@ from datetime import UTC, datetime
 import boto3
 import psycopg
 import pytest
+
+from app import search_ai
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from sqlalchemy import text
@@ -95,6 +97,15 @@ class FakeAws:
         return "local-chat-token", datetime(2030, 1, 1, tzinfo=UTC)
 
 
+class FakeLlm:
+    """LLM giả cho tìm kiếm: mặc định coi như tắt (giống chạy ở máy); test đặt `answer` hoặc `error`."""
+
+    def __init__(self):
+        self.answer: str | None = None
+        self.error: Exception | None = None
+        self.prompts: list[str] = []
+
+
 @pytest.fixture
 def fake_aws(monkeypatch):
     monkeypatch.setenv("IVS_PLAYBACK_KEY_SECRET_ID", "local-key")
@@ -102,6 +113,18 @@ def fake_aws(monkeypatch):
     monkeypatch.setenv("CLOUDFRONT_KEY_PAIR_ID", "local-key-pair-id")
     monkeypatch.setenv("CLOUDFRONT_DOMAIN", "cdn.example.test")
     gateway = FakeAws()
+    gateway.llm = FakeLlm()
+
+    def llm_json(system, user):
+        gateway.llm.prompts.append(user)
+        if gateway.llm.error:
+            raise gateway.llm.error
+        if gateway.llm.answer is None:
+            raise RuntimeError("LLM_MODEL chưa đặt")
+        return gateway.llm.answer
+
+    gateway.llm_json = llm_json
+    search_ai._cache.clear()
     app.dependency_overrides[get_aws] = lambda: gateway
     try:
         yield gateway

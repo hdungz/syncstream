@@ -64,7 +64,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Tìm từ khóa trong bản ghi lời các buổi của lớp (FR-13) */
+        /**
+         * Tìm trong bản ghi lời các buổi của lớp (FR-13)
+         * @description `hits`: các đoạn khớp chữ (full-text). `moments`: LLM chọn tối đa 5 khoảng thời gian thật sự nói về từ khóa trong các đoạn full-text tìm được, mốc thời gian lấy từ DB.
+         */
         get: operations["search_api_classes__class_id__search_get"];
         put?: never;
         post?: never;
@@ -377,12 +380,66 @@ export interface components {
             /** Rank */
             rank: number;
         };
+        /**
+         * SearchMoment
+         * @description Một khoảng thời gian bài giảng nói về từ khóa, do LLM chọn trong các đoạn full-text tìm được (FR-13).
+         */
+        SearchMoment: {
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            session_id: string;
+            /** Session Title */
+            session_title: string;
+            /**
+             * Start S
+             * @description Đầu đoạn bản ghi lời đầu tiên của khoảng
+             */
+            start_s: number;
+            /**
+             * End S
+             * @description Cuối đoạn bản ghi lời cuối cùng của khoảng
+             */
+            end_s: number;
+            /**
+             * Title
+             * @description Tên ngắn của nội dung trong khoảng, ví dụ "Công thức cường độ điện trường"
+             */
+            title: string;
+            /**
+             * Explanation
+             * @description 1–2 câu: bài giảng nhắc tới từ khóa thế nào trong khoảng này
+             */
+            explanation: string;
+            /**
+             * Chunk Nos
+             * @description Các đoạn bản ghi lời làm nguồn, đã kiểm tra là có thật
+             */
+            chunk_nos: number[];
+        };
         /** SearchOut */
         SearchOut: {
             /** Q */
             q: string;
-            /** Hits */
+            /**
+             * Hits
+             * @description Các đoạn khớp chữ (full-text), giữ để dự phòng
+             */
             hits: components["schemas"]["SearchHit"][];
+            /**
+             * Moments
+             * @description Khoảng thời gian liên quan nhất, xếp theo độ liên quan
+             * @default []
+             */
+            moments: components["schemas"]["SearchMoment"][];
+            /**
+             * Ai Status
+             * @description ok: có moments; not_found: LLM không thấy đoạn nào thật sự nói về từ khóa; unavailable: không gọi được LLM, chỉ có hits
+             * @default unavailable
+             * @enum {string}
+             */
+            ai_status: "ok" | "not_found" | "unavailable";
         };
         /** SessionCreate */
         SessionCreate: {

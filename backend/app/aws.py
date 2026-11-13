@@ -203,6 +203,28 @@ class AwsGateway:
                 self._names.popitem(last=False)
         return name
 
+    def llm_json(self, system: str, user: str) -> str:
+        """Gọi LLM trên Bedrock (Converse) một lần, trả chuỗi trả lời. Model lấy từ `LLM_MODEL` (inference profile);
+        không đặt thì coi như tắt (chạy ở máy, kiểm thử). Lỗi để người gọi xử lý: tìm kiếm vẫn trả kết quả full-text."""
+        model = os.environ.get("LLM_MODEL")
+        if not model:
+            raise RuntimeError("LLM_MODEL chưa đặt")
+        with self._lock:
+            if "bedrock-runtime" not in self._clients:
+                self._clients["bedrock-runtime"] = boto3.client(
+                    "bedrock-runtime", region_name=os.getenv("AWS_REGION_NAME", "ap-south-1"),
+                    # CloudFront cắt request sau 30 giây: một lần gọi, tối đa 20 giây, lỗi thì trả hits như cũ.
+                    config=Config(connect_timeout=5, read_timeout=20,
+                                  retries={"mode": "standard", "total_max_attempts": 1}),
+                )
+            client = self._clients["bedrock-runtime"]
+        result = client.converse(
+            modelId=model, system=[{"text": system}],
+            messages=[{"role": "user", "content": [{"text": user}]}],
+            inferenceConfig={"temperature": 0.1, "maxTokens": 1200},
+        )
+        return "".join(part.get("text", "") for part in result["output"]["message"]["content"])
+
 
 _gateway = AwsGateway()
 

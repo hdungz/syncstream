@@ -457,33 +457,64 @@ export function ClassSearch() {
         <button className="button">Tìm</button>
       </form>
       <ErrorNotice message={error} retry={retry} />
-      {loading && <Loading>Đang tìm…</Loading>}
-      {data && data.hits.length === 0 && (
+      {loading && <Loading>Đang tìm và đọc bản ghi lời…</Loading>}
+      {data && data.hits.length === 0 && data.moments.length === 0 && (
         <EmptyState title={`Không thấy "${data.q}" trong bản ghi lời.`}>
           <p className="small muted">
             Thử từ khác. Chỉ tìm được trong các buổi đã có bản ghi lời.
           </p>
         </EmptyState>
       )}
-      {data && data.hits.length > 0 && (
-        <ol className="search-hits" aria-label="Kết quả tìm kiếm">
-          {data.hits.map((hit) => (
-            <li key={`${hit.session_id}-${hit.chunk_no}`}>
+      {data && data.moments.length > 0 && (
+        <ol className="search-moments" aria-label="Đoạn bài giảng liên quan">
+          {data.moments.map((moment) => (
+            <li key={`${moment.session_id}-${moment.chunk_nos[0]}`}>
               <Link
-                className="search-hit"
-                to={`/sessions/${hit.session_id}?t=${Math.floor(hit.start_s)}`}
+                className="search-moment"
+                to={`/sessions/${moment.session_id}?t=${Math.floor(moment.start_s)}`}
               >
                 <span className="search-hit-head">
-                  <strong>{hit.session_title}</strong>
-                  <span className="timecode">{timestamp(hit.start_s)}</span>
+                  <span>{moment.session_title}</span>
+                  <span className="timecode">
+                    {timestamp(moment.start_s)} – {timestamp(moment.end_s)}
+                  </span>
                 </span>
-                <span className="search-hit-text">
-                  <Snippet text={hit.snippet} />
-                </span>
+                <strong className="search-moment-title">{moment.title}</strong>
+                <span className="search-hit-text">{moment.explanation}</span>
               </Link>
             </li>
           ))}
         </ol>
+      )}
+      {data && data.moments.length === 0 && data.hits.length > 0 && (
+        <p className="small muted search-note">
+          {data.ai_status === "unavailable"
+            ? "Chưa tóm được các đoạn liên quan, dưới đây là các đoạn có chứa từ khóa."
+            : `Không thấy đoạn nào giảng kỹ về "${data.q}", dưới đây là các đoạn có nhắc tới.`}
+        </p>
+      )}
+      {data && data.hits.length > 0 && (
+        <details className="search-all" open={data.moments.length === 0}>
+          <summary>Tất cả đoạn khớp chữ ({data.hits.length})</summary>
+          <ol className="search-hits" aria-label="Kết quả tìm kiếm">
+            {data.hits.map((hit) => (
+              <li key={`${hit.session_id}-${hit.chunk_no}`}>
+                <Link
+                  className="search-hit"
+                  to={`/sessions/${hit.session_id}?t=${Math.floor(hit.start_s)}`}
+                >
+                  <span className="search-hit-head">
+                    <strong>{hit.session_title}</strong>
+                    <span className="timecode">{timestamp(hit.start_s)}</span>
+                  </span>
+                  <span className="search-hit-text">
+                    <Snippet text={hit.snippet} />
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ol>
+        </details>
       )}
     </section>
   );

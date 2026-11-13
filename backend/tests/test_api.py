@@ -384,3 +384,90 @@ def test_search_ranks_exact_phrase_first_and_highlights_accented_words():
         hits = client.get(f"/api/classes/{cid}/search", params={"q": q}, headers=S).json()["hits"]
         assert hits[0]["chunk_no"] == 901, q
         assert "<b>cường</b> <b>độ</b> <b>điện</b> <b>trường</b>" in hits[0]["snippet"], q
+
+
+# FR-13 có LLM: full-text lọc ứng viên, LLM chọn khoảng thời gian, API kiểm tra nguồn.
+
+def _seed_field_chunks():
+    from sqlalchemy import text
+
+    from app.db.session import get_engine
+
+    cid = first_class(S)["id"]
+    sid = session_by_title(cid, "Auto Scaling")["id"]
+    rows = [
+        (900, 900.0, "Hôm nay mình nhắc lại bài tập về nhà tuần trước."),
+        (901, 930.0, "Bây giờ ta tính cường độ điện trường tại điểm M cách điện tích q một khoảng r."),
+        (902, 960.0, "Công thức là E bằng k nhân trị tuyệt đối q chia cho epsilon r bình."),
+        (903, 990.0, "Xong phần này ta nghỉ giải lao năm phút."),
+    ]
+    with get_engine().begin() as connection:
+        for no, start, body in rows:
+            connection.execute(
+                text("INSERT INTO transcript_chunks (session_id, no, start_s, end_s, text) "
+                     "VALUES (:sid, :no, :start, :end, :body)"),
+                {"sid": sid, "no": no, "start": start, "end": start + 30, "body": body},
+            )
+    return cid, sid
+
+
+def test_search_moments_use_llm_choice_with_times_from_database(fake_aws):
+    cid, sid = _seed_field_chunks()
+    # Mã buổi trong prompt đánh theo thứ tự xuất hiện; chỉ có một buổi khớp nên là B1.
+    fake_aws.llm.answer = ('Đây: {"moments": [{"session": "B1", "from": 901, "to": 902, '
+                           '"title": "Công thức cường độ điện trường", '
+                           '"explanation": "Thầy đưa công thức E = k|q|/(εr²) cho điện tích điểm."}]}')
+    body = client.get(f"/api/classes/{cid}/search", params={"q": "cường độ điện trường"}, headers=S).json()
+    assert body["ai_status"] == "ok"
+    assert body["hits"][0]["chunk_no"] == 901
+    [moment] = body["moments"]
+    assert moment["session_id"] == sid
+    assert (moment["start_s"], moment["end_s"]) == (930.0, 990.0)
+    assert moment["chunk_nos"] == [901, 902]
+    assert moment["title"] == "Công thức cường độ điện trường"
+    # Ứng viên có cả đoạn ngữ cảnh liền kề (900, 902) dù đoạn đó không chứa đủ từ khóa.
+    prompt = fake_aws.llm.prompts[0]
+    assert "[B1#900 15:00]" in prompt and "[B1#902 16:00]" in prompt
+
+
+def test_search_moments_drop_invented_sessions_and_chunks(fake_aws):
+    cid, _ = _seed_field_chunks()
+    fake_aws.llm.answer = json_moments([
+        {"session": "B9", "from": 1, "to": 2, "title": "x", "explanation": "buổi không có"},
+        {"session": "B1", "from": 901, "to": 950, "title": "x", "explanation": "đoạn không gửi đi"},
+        {"session": "B1", "from": 902, "to": 901, "title": "x", "explanation": "ngược"},
+        {"session": "B1", "from": 901, "to": 901, "title": "", "explanation": ""},
+    ])
+    body = client.get(f"/api/classes/{cid}/search", params={"q": "cường độ điện trường"}, headers=S).json()
+    assert body["ai_status"] == "not_found" and body["moments"] == []
+    assert body["hits"]
+
+
+def test_search_falls_back_to_hits_when_llm_fails(fake_aws):
+    cid, _ = _seed_field_chunks()
+    fake_aws.llm.error = TimeoutError("bedrock chậm")
+    body = client.get(f"/api/classes/{cid}/search", params={"q": "cường độ điện trường"}, headers=S).json()
+    assert body["ai_status"] == "unavailable" and body["moments"] == []
+    assert body["hits"][0]["chunk_no"] == 901
+
+
+def test_search_llm_result_is_cached(fake_aws):
+    cid, _ = _seed_field_chunks()
+    fake_aws.llm.answer = json_moments([{"session": "B1", "from": 901, "to": 901, "title": "t", "explanation": "e"}])
+    for _ in range(2):
+        body = client.get(f"/api/classes/{cid}/search", params={"q": "Cường độ  điện trường"}, headers=S).json()
+        assert len(body["moments"]) == 1
+    assert len(fake_aws.llm.prompts) == 1
+
+
+def test_search_without_candidates_does_not_call_llm(fake_aws):
+    cid = first_class(S)["id"]
+    body = client.get(f"/api/classes/{cid}/search", params={"q": "zzzkhongcotu"}, headers=S).json()
+    assert body == {"q": "zzzkhongcotu", "hits": [], "moments": [], "ai_status": "not_found"}
+    assert fake_aws.llm.prompts == []
+
+
+def json_moments(items):
+    import json
+
+    return json.dumps({"moments": items}, ensure_ascii=False)

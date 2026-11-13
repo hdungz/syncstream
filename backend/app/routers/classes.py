@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
+from .. import search_ai
 from ..auth import CurrentUser, Teacher
 from ..aws import Aws
 from ..db import repo
@@ -89,8 +90,12 @@ def create_session(class_id: UUID, body: SessionCreate, user: CurrentUser, db: D
     return to_summary(s)
 
 
-@router.get("/{class_id}/search", summary="Tìm từ khóa trong bản ghi lời các buổi của lớp (FR-13)")
-def search(class_id: UUID, user: CurrentUser, db: Database,
+@router.get("/{class_id}/search", summary="Tìm trong bản ghi lời các buổi của lớp (FR-13)",
+            description="`hits`: các đoạn khớp chữ (full-text). `moments`: LLM chọn tối đa 5 khoảng thời gian "
+                        "thật sự nói về từ khóa trong các đoạn full-text tìm được, mốc thời gian lấy từ DB.")
+def search(class_id: UUID, user: CurrentUser, db: Database, aws: Aws,
            q: str = Query(min_length=2, max_length=100)) -> SearchOut:
     get_class_for(db, user, class_id)
-    return SearchOut(q=q, hits=repo.search(db, class_id, q))
+    hits = repo.search(db, class_id, q)
+    status, moments = search_ai.find_moments(aws, class_id, q, repo.search_candidates(db, class_id, q))
+    return SearchOut(q=q, hits=hits, moments=moments, ai_status=status)

@@ -222,7 +222,20 @@ function search(classId: string, q: string): Model<"SearchOut"> {
           };
         }),
     );
-  return { q, hits };
+  // Giả lập phần LLM: mỗi đoạn khớp thành một khoảng thời gian (tối đa 3) kèm lời giải thích mẫu.
+  const moments = hits.slice(0, 3).map((hit) => {
+    const chunk = demoChunks.find((c) => c.no === hit.chunk_no)!;
+    return {
+      session_id: hit.session_id,
+      session_title: hit.session_title,
+      start_s: chunk.start_s,
+      end_s: chunk.end_s,
+      title: chunk.text.split(/[,.]/)[0].slice(0, 60),
+      explanation: `(mẫu) Bài giảng nhắc tới "${q.trim()}" ở đây: ${chunk.text}`,
+      chunk_nos: [chunk.no],
+    };
+  });
+  return { q, hits, moments, ai_status: moments.length ? "ok" : "not_found" };
 }
 
 export function request(url: string, method: string, body: unknown): unknown {
