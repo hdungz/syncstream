@@ -120,7 +120,7 @@ def test_search_vietnamese_with_and_without_diacritics():
 
     assert hit_without["chunk_no"] == 0
     assert hit_without["start_s"] == 0.0
-    assert "tự động" in hit_without["snippet"]
+    assert "<b>tự</b> <b>động</b>" in hit_without["snippet"]
 
 
 def test_search_scoped_to_class():
@@ -354,3 +354,33 @@ def test_search_is_not_available_to_non_member():
     )
     assert response.status_code == 404
 
+
+
+def test_search_ranks_exact_phrase_first_and_highlights_accented_words():
+    """Đoạn chứa nguyên cụm "cường độ điện trường" phải đứng trước đoạn chỉ có các từ rải rác (kể cả khi các từ đó
+    lặp nhiều lần), và đoạn trích phải tô đúng từ có dấu chứ không trả về đầu đoạn."""
+    from sqlalchemy import text
+
+    from app.db.session import get_engine
+
+    cid = first_class(S)["id"]
+    sid = session_by_title(cid, "Auto Scaling")["id"]
+    scattered = (
+        "Mở đầu buổi học rất dài để đoạn trích không bắt đầu ở chỗ có từ khóa. Đó là trường hợp điện thoại, "
+        "đó là cường quốc, trường học, điện năng, độ dài, đó đó đó, trường trường, điện điện."
+    )
+    exact = (
+        "Phần đầu này nói về bài tập tuần trước và cách nộp bài cho đúng hạn. "
+        "Bây giờ ta tính cường độ điện trường tại điểm M cách điện tích một khoảng r."
+    )
+    with get_engine().begin() as connection:
+        connection.execute(
+            text("INSERT INTO transcript_chunks (session_id, no, start_s, end_s, text) VALUES "
+                 "(:sid, 900, 900, 930, :a), (:sid, 901, 1200, 1230, :b)"),
+            {"sid": sid, "a": scattered, "b": exact},
+        )
+
+    for q in ("cường độ điện trường", "cuong do dien truong"):
+        hits = client.get(f"/api/classes/{cid}/search", params={"q": q}, headers=S).json()["hits"]
+        assert hits[0]["chunk_no"] == 901, q
+        assert "<b>cường</b> <b>độ</b> <b>điện</b> <b>trường</b>" in hits[0]["snippet"], q

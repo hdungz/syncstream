@@ -139,16 +139,21 @@ def mark_processing(db: Session, session_id: UUID, execution_arn: str) -> None:
 
 
 def search(db: Session, class_id: UUID, q: str) -> list[SearchHit]:
+    # Xếp hạng: đoạn chứa nguyên cụm từ như gõ (kể cả dấu) trước, rồi đoạn có các từ đứng liền nhau theo thứ tự
+    # (bỏ dấu), rồi mới tới đoạn chỉ có đủ các từ rải rác (ts_rank_cd ưu tiên các từ đứng gần nhau).
     rows = db.execute(text("""
         SELECT s.id AS session_id, s.title AS session_title, c.no AS chunk_no, c.start_s,
-               ts_headline('simple', c.text, query,
+               ts_headline('public.vi_unaccent', c.text, query,
                    'StartSel=<b>,StopSel=</b>,MaxWords=30,MinWords=10') AS snippet,
-               ts_rank(c.tsv, query) AS rank
+               ts_rank_cd(c.tsv, query) AS rank
         FROM transcript_chunks c
         JOIN sessions s ON s.id = c.session_id
         CROSS JOIN websearch_to_tsquery('simple', public.f_unaccent(:q)) AS query
+        CROSS JOIN phraseto_tsquery('simple', public.f_unaccent(:q)) AS phrase
         WHERE s.class_id = :class_id AND c.tsv @@ query
-        ORDER BY rank DESC, s.scheduled_at, s.id, c.no
+        ORDER BY strpos(lower(c.text), lower(btrim(:q))) > 0 DESC,
+                 c.tsv @@ phrase DESC,
+                 rank DESC, s.scheduled_at, s.id, c.no
         LIMIT 20
     """), {"class_id": class_id, "q": q}).mappings()
     return [SearchHit(**row) for row in rows]
