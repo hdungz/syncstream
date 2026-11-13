@@ -1,4 +1,4 @@
-"""Kiểm thử hạ tầng CDK (S1.05, S2.06, S2.11, S2.12, S3.07, S3.09)."""
+"""Kiểm thử hạ tầng CDK (S1.05, S2.06, S2.07, S2.11, S2.12, S3.07, S3.09)."""
 
 import os
 from pathlib import Path
@@ -267,3 +267,44 @@ def test_s307_e3_security_iam_matrix_and_rds_network_isolation(synthesized_stack
     status_sync_actions = _actions_for_policy("StatusSyncServiceRoleDefaultPolicy")
     assert "states:DescribeExecution" in status_sync_actions and "states:StartExecution" not in status_sync_actions
     assert not any(a.startswith("s3:") for a in status_sync_actions)
+
+
+def test_s207_replay_behavior_requires_signed_cookie(synthesized_stacks):
+    """S2.07: /ivs/* chỉ đọc qua OAC, bắt buộc trusted key group; API có đủ 3 biến CLOUDFRONT_* và vẫn không đọc S3."""
+    app_tpl = synthesized_stacks["app"]
+    data_tpl = synthesized_stacks["data"]
+
+    dists = app_tpl.find_resources("AWS::CloudFront::Distribution")
+    (dist,) = dists.values()
+    behaviors = {b["PathPattern"]: b for b in dist["Properties"]["DistributionConfig"]["CacheBehaviors"]}
+    ivs = behaviors["/ivs/*"]
+    assert ivs["TrustedKeyGroups"], "behavior ivs/* phải yêu cầu trusted key group"
+    assert ivs["AllowedMethods"] == ["GET", "HEAD"]
+    assert ivs["ViewerProtocolPolicy"] == "redirect-to-https"
+    app_tpl.resource_count_is("AWS::CloudFront::KeyGroup", 1)
+    app_tpl.resource_count_is("AWS::CloudFront::PublicKey", 1)
+
+    (task_def,) = app_tpl.find_resources("AWS::ECS::TaskDefinition").values()
+    (api,) = [c for c in task_def["Properties"]["ContainerDefinitions"] if c["Name"] == "api"]
+    env_names = {e["Name"] for e in api["Environment"]}
+    assert {"CLOUDFRONT_DOMAIN", "CLOUDFRONT_KEY_PAIR_ID", "CLOUDFRONT_SIGNING_KEY_SECRET_ID"} <= env_names
+
+    # CloudFront chỉ được đọc ivs/*, trong distribution của chính tài khoản; Deny của S1.05 vẫn còn.
+    data_tpl.has_resource_properties(
+        "AWS::S3::BucketPolicy",
+        {
+            "PolicyDocument": {
+                "Statement": Match.array_with([
+                    Match.object_like({"Sid": "DenyModifyOriginalIvsRecordings", "Effect": "Deny"}),
+                    Match.object_like({
+                        "Sid": "AllowCloudFrontReadRecordings",
+                        "Effect": "Allow",
+                        "Principal": {"Service": "cloudfront.amazonaws.com"},
+                        "Action": "s3:GetObject",
+                        "Condition": {"ArnLike": {
+                            "aws:SourceArn": f"arn:aws:cloudfront::{CONFIG.account}:distribution/*"}},
+                    }),
+                ])
+            }
+        },
+    )

@@ -13,6 +13,7 @@ import { Dialog } from "../components/Dialog";
 import { ErrorNotice, Loading } from "../components/Feedback";
 import { LivePlayer, PlayerPlaceholder } from "../components/LivePlayer";
 import { Trail } from "../components/Trail";
+import { ReplayPlayer } from "../components/ReplayPlayer";
 import { StatusBadges } from "../components/StatusBadges";
 import { StudyMaterials } from "../components/StudyMaterials";
 
@@ -173,6 +174,9 @@ function SessionContent({
                 <LiveClock since={status.live_at} />
               )}
             </>
+          ) : status.recording_status === "RECORDED" ? (
+            // FR-09: xem lại ngay khi ghi hình xong, trước khi có nội dung AI.
+            <ReplayPlayer sessionId={session.id} />
           ) : (
             <PlayerPlaceholder
               title={
@@ -181,10 +185,10 @@ function SessionContent({
                   : "Buổi học chưa bắt đầu"
               }
               subtitle={
-                status.recording_status === "RECORDED"
-                  ? "Bản xem lại sẽ có ở giai đoạn 2"
+                status.recording_status === "RECORDING"
+                  ? "Đang lưu bản ghi, video sẽ có sau ít phút."
                   : status.session_status === "ENDED"
-                    ? "Nội dung buổi học sẽ được cập nhật tại đây."
+                    ? "Buổi học này không có bản ghi."
                     : "Đang chờ giáo viên bắt đầu phát."
               }
             />

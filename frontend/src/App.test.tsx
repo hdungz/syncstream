@@ -141,19 +141,31 @@ describe("Vietnamese app flows", () => {
     expect(screen.queryByRole("heading", { name: "Tạo buổi học" })).toBeNull();
     expect(screen.queryByLabelText("Mã lớp")).toBeNull();
   });
-  it("loads READY summary, chapters and transcript while keeping replay disabled", async () => {
+  it("loads READY summary, chapters and transcript with the replay player", async () => {
+    vi.mocked(api.playback).mockResolvedValue({
+      mode: "replay",
+      url: "https://example.invalid/ivs/v1/1/c/master.m3u8",
+      expires_at: "2099-01-01T00:00:00Z",
+    });
     open("/sessions/s1");
     await screen.findByText("Tự động điều chỉnh số lượng máy chủ.");
     await screen.findByText("Chào mừng đến với bài giảng.");
     expect(screen.getByText("Target tracking")).toBeDefined();
     expect(screen.getByText("01:30")).toBeDefined();
-    expect(
-      screen.getByRole("heading", { name: "Buổi học đã kết thúc" }),
-    ).toBeDefined();
-    expect(document.querySelector("video")).toBeNull();
-    expect(api.playback).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(api.playback).toHaveBeenCalledWith("s1", expect.anything()),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("Bản ghi buổi học").tagName).toBe("VIDEO"),
+    );
+    // Bấm một đoạn bản ghi lời thì đoạn đó thành vị trí đang xem.
+    const chunk = screen.getByRole("button", {
+      name: /Chào mừng đến với bài giảng/,
+    });
+    fireEvent.click(chunk);
+    expect(chunk.getAttribute("aria-current")).toBe("true");
   });
-  it("shows phase 2 notice without a video if playback reports replay during a live transition", async () => {
+  it("shows an ended notice without a video if playback reports replay during a live transition", async () => {
     const live = {
       ...final,
       session_status: "LIVE" as const,
@@ -168,7 +180,7 @@ describe("Vietnamese app flows", () => {
     });
     open("/sessions/s1");
     await screen.findByRole("heading", {
-      name: "Bản xem lại sẽ có ở giai đoạn 2",
+      name: "Buổi học vừa kết thúc",
     });
     expect(document.querySelector("video")).toBeNull();
   });

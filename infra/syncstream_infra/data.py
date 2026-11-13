@@ -100,6 +100,18 @@ class DataStack(cdk.Stack):
                 conditions={"ArnNotLike": {"aws:PrincipalArn": ivs_slr_arn}},
             )
         )
+        # --- Xem lại (S2.07, FR-09; Kiến trúc mục 5.3): CloudFront đọc ivs/* qua Origin Access Control ---
+        # Distribution nằm ở stack App (phụ thuộc stack này), nên không trỏ được ARN chính xác mà không tạo vòng
+        # phụ thuộc; giới hạn theo distribution của chính tài khoản. Chỉ đọc, chỉ ivs/*; Deny ở trên vẫn giữ nguyên.
+        self.recordings.add_to_resource_policy(
+            iam.PolicyStatement(
+                sid="AllowCloudFrontReadRecordings",
+                principals=[iam.ServicePrincipal("cloudfront.amazonaws.com")],
+                actions=["s3:GetObject"],
+                resources=[self.recordings.arn_for_objects("ivs/*")],
+                conditions={"ArnLike": {"aws:SourceArn": f"arn:aws:cloudfront::{self.account}:distribution/*"}},
+            )
+        )
 
         self.recording_config = ivs.CfnRecordingConfiguration(
             self, "IvsRecording",
