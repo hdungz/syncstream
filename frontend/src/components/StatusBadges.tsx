@@ -1,37 +1,36 @@
 import type { Model } from "../api/client";
 
-const sessions = {
-  SCHEDULED: "Sắp diễn ra",
-  LIVE: "Đang phát",
-  ENDED: "Đã kết thúc",
-};
-const recordings = {
-  NONE: "Chưa ghi",
-  RECORDING: "Đang ghi",
-  RECORDED: "Đã ghi",
-  RECORDING_FAILED: "Lỗi ghi hình",
-};
-const processing = {
-  NOT_STARTED: "Chưa xử lý",
-  PROCESSING: "Đang xử lý",
-  READY: "Sẵn sàng",
-  FAILED: "Xử lý lỗi",
-};
-
-export function SessionBadge({
-  status,
-}: {
-  status: Model<"Status">["session_status"];
-}) {
-  return (
-    <span
-      className={`badge ${status === "LIVE" ? "live" : status === "SCHEDULED" ? "scheduled" : "neutral"}`}
-    >
-      <span className="status-dot" aria-hidden="true" />
-      {sessions[status]}
-    </span>
-  );
+/**
+ * Gộp ba cột trạng thái (SRS 6.1) thành một nhãn người dùng cần biết.
+ * Thứ tự ưu tiên: đang phát, sắp diễn ra, lỗi, đang xử lý, có bản ghi, đã kết thúc.
+ */
+export function statusLabel(status: Model<"Status">): {
+  label: string;
+  tone: "live" | "scheduled" | "danger" | "pending" | "success" | "neutral";
+} {
+  if (status.session_status === "LIVE")
+    return { label: "Đang phát", tone: "live" };
+  if (status.session_status === "SCHEDULED")
+    return { label: "Sắp diễn ra", tone: "scheduled" };
+  if (status.recording_status === "RECORDING_FAILED")
+    return { label: "Lỗi ghi hình", tone: "danger" };
+  if (status.processing_status === "FAILED")
+    return { label: "Xử lý lỗi", tone: "danger" };
+  if (status.recording_status === "RECORDING")
+    return { label: "Đang lưu bản ghi", tone: "pending" };
+  if (status.processing_status === "PROCESSING")
+    return { label: "Đang xử lý", tone: "pending" };
+  if (status.processing_status === "READY")
+    return { label: "Có bản ghi", tone: "success" };
+  return { label: "Đã kết thúc", tone: "neutral" };
 }
+
+export function StatusBadge({ status }: { status: Model<"Status"> }) {
+  const { label, tone } = statusLabel(status);
+  return <span className={`badge ${tone}`}>{label}</span>;
+}
+
+/** Nhãn trạng thái có vùng thông báo cho trình đọc màn hình, dùng ở trang buổi học (trạng thái tự cập nhật). */
 export function StatusBadges({ status }: { status: Model<"Status"> }) {
   return (
     <div
@@ -40,19 +39,7 @@ export function StatusBadges({ status }: { status: Model<"Status"> }) {
       role="status"
       aria-live="polite"
     >
-      <SessionBadge status={status.session_status} />
-      <span
-        className={`badge ${status.recording_status === "RECORDING_FAILED" ? "danger" : status.recording_status === "RECORDED" ? "success" : "neutral"}`}
-      >
-        <span className="status-dot" aria-hidden="true" />
-        {recordings[status.recording_status]}
-      </span>
-      <span
-        className={`badge ${status.processing_status === "READY" ? "success" : status.processing_status === "FAILED" ? "danger" : status.processing_status === "PROCESSING" ? "pending" : "neutral"}`}
-      >
-        <span className="status-dot" aria-hidden="true" />
-        {processing[status.processing_status]}
-      </span>
+      <StatusBadge status={status} />
     </div>
   );
 }

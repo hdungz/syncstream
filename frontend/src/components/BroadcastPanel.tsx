@@ -38,8 +38,8 @@ function BroadcastDetails({ sessionId }: { sessionId: string }) {
           </li>
         </ol>
         <p>
-          Bắt buộc: <strong>720p, 30 fps</strong> · bitrate{" "}
-          <strong>CBR 2500 kbps</strong> (tối đa 3000) · keyframe{" "}
+          Bắt buộc: <strong>720p, 30 fps</strong>; bitrate{" "}
+          <strong>CBR 2500 kbps</strong> (tối đa 3000); keyframe{" "}
           <strong>2 giây</strong>. Kênh giới hạn 3,5 Mbps; vượt mức này luồng bị
           ngắt liên tục.
         </p>

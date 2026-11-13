@@ -116,7 +116,7 @@ export function CalendarView({
                     key={s.id}
                     to={`/sessions/${s.id}`}
                     className={`calendar-event ${eventClass(s)} class-color-${classColor(s.class_id)}`}
-                    title={`${hourMinute(s.scheduled_at)} · ${s.title}${showClass ? ` · ${s.classroom.name}` : ""}`}
+                    title={`${hourMinute(s.scheduled_at)} ${s.title}${showClass ? `, ${s.classroom.name}` : ""}`}
                   >
                     <span className="event-time">
                       {hourMinute(s.scheduled_at)}

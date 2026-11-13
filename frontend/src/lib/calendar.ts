@@ -1,4 +1,4 @@
-// Ngày tháng theo giờ Việt Nam (UTC+7, không đổi giờ mùa hè) cho lịch, nhóm theo tuần và "Việc cần làm".
+// Ngày tháng theo giờ Việt Nam (UTC+7, không đổi giờ mùa hè) cho lịch, nhóm theo tuần.
 // Khóa ngày dạng "YYYY-MM-DD" theo giờ Việt Nam để so sánh và nhóm, không phụ thuộc múi giờ máy người dùng.
 
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
