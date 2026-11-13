@@ -185,7 +185,10 @@ def test_s211_github_oidc_deploy_role_least_privilege(synthesized_stacks):
                         "Action": "sts:AssumeRoleWithWebIdentity",
                         "Condition": {
                             "StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"},
-                            "StringLike": {"token.actions.githubusercontent.com:sub": "repo:hdungz/syncstream:ref:refs/heads/main"},
+                            "StringLike": {"token.actions.githubusercontent.com:sub": [
+                                "repo:hdungz@52479099/syncstream@1445492155:ref:refs/heads/main",
+                                "repo:hdungz/syncstream:ref:refs/heads/main",
+                            ]},
                         },
                     })
                 ])
