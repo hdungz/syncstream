@@ -508,7 +508,7 @@ class PipelineStack(cdk.Stack):
         dashboard_alarms = [sfn_failed_alarm, dlq_alarm, reconciler_alarm, rec_issue_alarm]
         if alb is not None:
             api_5xx_rate = cw.MathExpression(
-                expression="100 * (m5xx / MAX([req, 1]))",
+                expression="IF(FILL(req, 0) > 0, 100 * FILL(m5xx, 0) / FILL(req, 0), 0)",
                 using_metrics={
                     "m5xx": alb.metrics.http_code_target(
                         elbv2.HttpCodeTarget.TARGET_5XX_COUNT, period=cdk.Duration.minutes(5)),
