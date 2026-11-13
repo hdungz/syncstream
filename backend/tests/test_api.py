@@ -53,7 +53,14 @@ def test_ready_session_has_summary_transcript_and_replay():
     assert detail["summary"] and detail["chapters"][0]["start_s"] == 0.0
     assert client.get(f"/api/sessions/{s['id']}/transcript", headers=S).json()["chunks"]
     pb = client.get(f"/api/sessions/{s['id']}/playback", headers=S)
-    assert pb.json()["mode"] == "replay" and "set-cookie" not in pb.headers
+    assert pb.status_code == 200
+    assert pb.json()["mode"] == "replay"
+    assert "set-cookie" in pb.headers
+    cookies = pb.headers.get_list("set-cookie")
+    assert len(cookies) == 3
+    assert any("CloudFront-Policy=" in cookie for cookie in cookies)
+    assert any("CloudFront-Signature=" in cookie for cookie in cookies)
+    assert any("CloudFront-Key-Pair-Id=" in cookie for cookie in cookies)
 
 
 def test_processing_session_status_and_transcript_409():

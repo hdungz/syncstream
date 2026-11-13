@@ -8,7 +8,7 @@ import boto3
 import psycopg
 import pytest
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -31,12 +31,14 @@ class FakeAws:
         self.calls = []
         self.fail_room = False
         self.private_key = ec.generate_private_key(ec.SECP384R1())
+        self.cloudfront_private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         self.signer = AwsGateway()
         self.signer._clients["secretsmanager"] = self
 
     def get_secret_value(self, **kwargs):
         self.calls.append(("get_secret_value", kwargs))
-        return {"SecretString": self.private_key.private_bytes(
+        key = self.cloudfront_private_key if kwargs["SecretId"] == "local-cloudfront-key" else self.private_key
+        return {"SecretString": key.private_bytes(
             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
             serialization.NoEncryption(),
         ).decode()}
@@ -80,6 +82,10 @@ class FakeAws:
         self.calls.append(("sign_playback_token", channel_arn, ttl))
         return self.signer.sign_playback_token(channel_arn, ttl)
 
+    def sign_cloudfront_cookies(self, resource_url, ttl):
+        self.calls.append(("sign_cloudfront_cookies", resource_url, ttl))
+        return self.signer.sign_cloudfront_cookies(resource_url, ttl)
+
     def display_name(self, username):
         self.calls.append(("display_name", username))
         return "Tên hiển thị"
@@ -92,6 +98,9 @@ class FakeAws:
 @pytest.fixture
 def fake_aws(monkeypatch):
     monkeypatch.setenv("IVS_PLAYBACK_KEY_SECRET_ID", "local-key")
+    monkeypatch.setenv("CLOUDFRONT_SIGNING_KEY_SECRET_ID", "local-cloudfront-key")
+    monkeypatch.setenv("CLOUDFRONT_KEY_PAIR_ID", "local-key-pair-id")
+    monkeypatch.setenv("CLOUDFRONT_DOMAIN", "cdn.example.test")
     gateway = FakeAws()
     app.dependency_overrides[get_aws] = lambda: gateway
     try:
