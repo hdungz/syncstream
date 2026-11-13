@@ -19,6 +19,7 @@ Biến môi trường: RECORDINGS_BUCKET, STATE_MACHINE_ARN, cùng biến kết 
 
 import json
 import logging
+from multiprocessing import connection
 import os
 import time
 from datetime import datetime, timedelta, timezone
@@ -27,6 +28,7 @@ from functools import cache
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
+from uuid import UUID
 
 import handler as base
 import status_sync
@@ -46,6 +48,9 @@ def _s3():
 def _ivs():
     return boto3.client("ivs", config=_CONFIG)
 
+@cache
+def _ivschat():
+    return boto3.client("ivschat", config=_CONFIG)
 
 def _now():
     return datetime.now(timezone.utc)
@@ -190,6 +195,124 @@ def reconcile_recording(connection, session, bucket):
                       logging.ERROR)
     return fixes
 
+def cleanup_recorded_resources(connection):
+    """Xóa IVS Channel và Chat Room của các buổi đã RECORDED."""
+    cleaned = {}
+
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT id, channel_arn, chat_room_arn
+            FROM sessions
+            WHERE recording_status = 'RECORDED'
+              AND (channel_arn IS NOT NULL OR chat_room_arn IS NOT NULL)
+        """)
+        sessions = cursor.fetchall()
+
+    for session in sessions:
+        sid = str(session["id"])
+        fixes = []
+
+        if session["channel_arn"]:
+            try:
+                _ivs().delete_channel(arn=session["channel_arn"])
+                fixes.append("channel_deleted")
+            except ClientError as exc:
+                code = exc.response["Error"]["Code"]
+                if code == "ResourceNotFoundException":
+                    pass
+                else:
+                    base._log({
+                        "session_id": sid,
+                        "message": "channel_cleanup_failed",
+                        "error": str(exc)[:300],
+                    }, logging.ERROR)
+
+        if session["chat_room_arn"]:
+            try:
+                _ivschat().delete_room(identifier=session["chat_room_arn"])
+                fixes.append("chat_room_deleted")
+            except ClientError as exc:
+                code = exc.response["Error"]["Code"]
+                if code == "ResourceNotFoundException":
+                    pass
+                else:
+                    base._log({
+                        "session_id": sid,
+                        "message": "chat_room_cleanup_failed",
+                        "error": str(exc)[:300],
+                    }, logging.ERROR)
+
+        if fixes:
+            cleaned[sid] = fixes
+
+    return cleaned
+
+def cleanup_orphan_channels(connection):
+    """Xóa channel SyncStream không còn session tương ứng trong DB."""
+    deleted = []
+    client = _ivs()
+    now = int(time.time())
+    grace_period = 60 * 60  # Chờ 1 giờ để tránh race condition khi tạo session.
+
+    paginator = client.get_paginator("list_channels")
+
+    for page in paginator.paginate():
+        for channel in page.get("channels", []):
+            arn = channel["arn"]
+
+            try:
+                response = client.list_tags_for_resource(resourceArn=arn)
+                tags = response.get("tags", {})
+
+                if tags.get("project") != "syncstream":
+                    continue
+
+                session_id = tags.get("session_id")
+                created_at = tags.get("created_at")
+
+                # Không xóa tài nguyên cũ thiếu metadata.
+                if not session_id or not created_at:
+                    continue
+
+                try:
+                    UUID(session_id)
+                    created_timestamp = int(created_at)
+                except (ValueError, TypeError):
+                    continue
+
+                if now - created_timestamp < grace_period:
+                    continue
+
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT 1 FROM sessions WHERE id = %s",
+                        (session_id,),
+                    )
+                    exists = cursor.fetchone()
+
+                if exists:
+                    continue
+
+                client.delete_channel(arn=arn)
+                deleted.append(session_id)
+
+                base._log({
+                    "session_id": session_id,
+                    "message": "orphan_channel_deleted",
+                    "channel_arn": arn,
+                })
+
+            except ClientError as exc:
+                if exc.response["Error"]["Code"] == "ResourceNotFoundException":
+                    continue
+
+                base._log({
+                    "message": "orphan_channel_cleanup_failed",
+                    "channel_arn": arn,
+                    "error": str(exc)[:300],
+                }, logging.ERROR)
+
+    return deleted
 
 def handler(event, context):
     bucket = os.environ["RECORDINGS_BUCKET"]
@@ -236,6 +359,30 @@ def handler(event, context):
     except Exception:
         base._discard_connection()
         raise
+
+    try:
+        cleaned = cleanup_recorded_resources(connection)
+
+        for session_id, fixes in cleaned.items():
+            note(session_id, fixes)
+
+    except Exception as exc:
+        base._log({
+            "message": "recorded_resource_cleanup_failed",
+            "error": str(exc)[:300],
+        }, logging.ERROR)
+
+    try:
+        orphaned = cleanup_orphan_channels(connection)
+
+        for session_id in orphaned:
+            note(f"orphan:{session_id}", ["orphan_channel_deleted"])
+
+    except Exception as exc:
+        base._log({
+            "message": "orphan_channel_cleanup_failed",
+            "error": str(exc)[:300],
+        }, logging.ERROR)
 
     for session_id, what in fixed.items():
         base._log({"session_id": session_id, "message": "reconciler_fixed", "fixes": what})

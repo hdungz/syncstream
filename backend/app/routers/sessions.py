@@ -77,6 +77,23 @@ def end_session(session_id: UUID, user: CurrentUser, db: Database, aws: Aws) -> 
     require_class_teacher(role)
     repo.end_session(db, s.id)
     db.refresh(s)
+
+
+    # Chỉ dọn tài nguyên khi recording đã hoàn tất.
+    if s.recording_status == "RECORDED":
+        if s.chat_room_arn:
+            try:
+                aws.delete_room(s.chat_room_arn)
+            except Exception:
+                logger.exception("Không xóa được IVS Chat Room của buổi %s", s.id)
+
+        if s.channel_arn:
+            try:
+                aws.delete_channel(s.channel_arn)
+            except Exception:
+                logger.exception("Không xóa được IVS Channel của buổi %s", s.id)
+
+
     if s.channel_arn:
         try:
             aws.end_broadcast(s.channel_arn)
@@ -140,6 +157,12 @@ def get_playback(session_id: UUID, user: CurrentUser, db: Database, aws: Aws, re
 @router.post("/{session_id}/chat-token", summary="Token IVS Chat; giáo viên có thêm quyền xóa tin và ngắt kết nối")
 def chat_token(session_id: UUID, user: CurrentUser, db: Database, aws: Aws) -> ChatTokenOut:
     s, role = get_session_for(db, user, session_id)
+    if getattr(s.recording_status, "value", s.recording_status) == "RECORDED":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Buổi học đã kết thúc, phòng chat không còn hoạt động",
+        )
+
     caps = ["SEND_MESSAGE"] + (["DELETE_MESSAGE", "DISCONNECT_USER"] if role == Role.TEACHER else [])
     if not s.chat_room_arn:
         raise HTTPException(status.HTTP_409_CONFLICT, "Buổi học chưa có phòng chat")

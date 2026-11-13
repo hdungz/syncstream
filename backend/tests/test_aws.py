@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
+import time
 import boto3
 import jwt
 import pytest
@@ -64,7 +65,13 @@ def test_provisioning_names_tags_and_client_reuse(gateway):
     assert gateway.create_room(sid, cid) == "arn:local:room"
     gateway.delete_room("arn:local:room")
     gateway.delete_channel(channel["arn"])
-    tags = {"project": "syncstream", "session_id": str(sid), "class_id": str(cid)}
+    tags = {"project": "syncstream", "session_id": str(sid), "class_id": str(cid), "created_at": None,}
+    created_at = clients["ivs"].calls[0][1]["tags"]["created_at"]
+    assert created_at.isdigit()
+    assert abs(int(created_at) - int(time.time())) <= 5
+    tags["created_at"] = created_at
+
+    assert clients["ivschat"].calls[0][1]["tags"]["created_at"] == created_at
     assert clients["ivs"].calls == [
         ("create_channel", {"name": f"ss-{sid}", "latencyMode": "LOW", "type": "BASIC", "authorized": True,
                             "recordingConfigurationArn": "arn:local:recording", "tags": tags}),
