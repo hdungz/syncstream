@@ -87,7 +87,9 @@ class DataStack(cdk.Stack):
 
         # --- Bảo vệ bản ghi gốc ivs/* (S1.05; SRS mục 9, điểm 13; Kiến trúc mục 5.3) ---
         # Chặn mọi principal ghi đè hoặc xóa object dưới ivs/*, trừ đúng service-linked role mà IVS dùng để ghi hình.
-        ivs_slr_arn = f"arn:aws:iam::{self.account}:role/aws-service-role/ivs.amazonaws.com/AWSServiceRoleForIVSRecordToS3"
+        # Tên thật của service-linked role có hậu tố vùng (vd. AWSServiceRoleForIVSRecordToS3_ApSouth1, kiểm 13/11/2026),
+        # nên dùng ArnNotLike với dấu *; so khớp tuyệt đối làm chính IVS bị chặn (Recording Start Failure, AccessDenied).
+        ivs_slr_arn = f"arn:aws:iam::{self.account}:role/aws-service-role/ivs.amazonaws.com/AWSServiceRoleForIVSRecordToS3*"
         self.recordings.add_to_resource_policy(
             iam.PolicyStatement(
                 sid="DenyModifyOriginalIvsRecordings",
@@ -95,7 +97,7 @@ class DataStack(cdk.Stack):
                 principals=[iam.AnyPrincipal()],
                 actions=["s3:PutObject", "s3:DeleteObject"],
                 resources=[self.recordings.arn_for_objects("ivs/*")],
-                conditions={"ArnNotEquals": {"aws:PrincipalArn": ivs_slr_arn}},
+                conditions={"ArnNotLike": {"aws:PrincipalArn": ivs_slr_arn}},
             )
         )
 
