@@ -30,8 +30,9 @@ class Config:
     # Nếu tài khoản chưa được AWS nâng quota Lambda concurrency >= 103, đặt SYNCSTREAM_SUMMARIZE_CONCURRENCY=0.
     summarize_reserved_concurrency: int = _int_env("SYNCSTREAM_SUMMARIZE_CONCURRENCY", 3)
 
-    # Email nhận cảnh báo SNS (tùy chọn).
-    alert_email: str = os.environ.get("SYNCSTREAM_ALERT_EMAIL", "")
+    # Email nhận cảnh báo SNS (S2.12: execution FAILED, DLQ, reconciler, lỗi ghi hình, API 5xx). Để mặc định trong code
+    # để deploy từ máy hay từ CI đều giữ subscription; người nhận phải bấm xác nhận trong thư đầu tiên của AWS.
+    alert_email: str = os.environ.get("SYNCSTREAM_ALERT_EMAIL", "nguyenhuudung878@gmail.com")
     # Repo GitHub cho OIDC deploy role (S2.11, Kiến trúc 5.3).
     github_repo: str = os.environ.get("SYNCSTREAM_GITHUB_REPO", "hdungz/syncstream")
     # Repo đang bật "immutable subject" của GitHub OIDC: claim sub dùng tên kèm ID cố định
