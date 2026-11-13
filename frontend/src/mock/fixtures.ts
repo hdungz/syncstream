@@ -127,6 +127,42 @@ const sessions: Model<"SessionOut">[] = [
     status: status("SCHEDULED", "NONE", "NOT_STARTED"),
     chapters: [],
   },
+  // Thêm vài buổi rải theo tuần (tính từ hôm nay) để lịch và học phần có nội dung khi xem thử.
+  ...(
+    [
+      ["cloud-w7", "cloud", "Tuần 7: Mạng riêng ảo và bảo mật", -14, "READY"],
+      ["cloud-w6", "cloud", "Tuần 6: Lưu trữ đối tượng và CDN", -21, "READY"],
+      ["cloud-w11", "cloud", "Tuần 11: Serverless và hàng đợi", 7, "SCHEDULED"],
+      ["web-w7", "web", "Tuần 7: REST API và kiểm thử", -6, "READY"],
+      ["web-w9", "web", "Tuần 9: Triển khai ứng dụng web", 2, "SCHEDULED"],
+      ["data-w8", "data", "Tuần 8: Giao dịch và khóa", -3, "READY"],
+      ["data-w10", "data", "Tuần 10: Sao lưu và phục hồi", 5, "SCHEDULED"],
+    ] as const
+  ).map(([id, class_id, title, days, kind]): Model<"SessionOut"> => ({
+    id,
+    class_id,
+    title,
+    scheduled_at: new Date(
+      Math.floor((Date.now() + days * 86_400_000) / 3_600_000) * 3_600_000,
+    ).toISOString(),
+    status:
+      kind === "READY"
+        ? status("ENDED", "RECORDED", "READY")
+        : status("SCHEDULED", "NONE", "NOT_STARTED"),
+    duration_s: kind === "READY" ? 3000 : undefined,
+    summary:
+      kind === "READY"
+        ? `Tóm tắt tự động của buổi "${title}": các khái niệm chính, ví dụ minh họa và bài tập cuối buổi.`
+        : undefined,
+    chapters:
+      kind === "READY"
+        ? [
+            { start_s: 0, title: "Giới thiệu" },
+            { start_s: 900, title: "Nội dung chính" },
+            { start_s: 2400, title: "Bài tập" },
+          ]
+        : [],
+  })),
 ];
 export function request(url: string, method: string, body: unknown): unknown {
   const input = (body ?? {}) as Record<string, string>;

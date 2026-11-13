@@ -134,7 +134,7 @@ function SessionContent({
     return (
       <div className="ready-page">
         <nav className="breadcrumbs" aria-label="Đường dẫn">
-          <Link to="/">Lớp học</Link>
+          <Link to="/">Bảng điều khiển</Link>
           <span>/</span>
           <Link to={`/classes/${session.class_id}`}>
             {classroom?.name || "Lớp học"}
