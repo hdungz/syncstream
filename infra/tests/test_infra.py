@@ -47,7 +47,7 @@ def synthesized_stacks():
 
 def test_s105_recordings_bucket_policy_denies_modify_on_ivs_prefix(synthesized_stacks):
     data_tpl = synthesized_stacks["data"]
-    slr_arn = f"arn:aws:iam::{CONFIG.account}:role/aws-service-role/ivs.amazonaws.com/AWSServiceRoleForIVSRecordToS3"
+    slr_arn = f"arn:aws:iam::{CONFIG.account}:role/aws-service-role/ivs.amazonaws.com/AWSServiceRoleForIVSRecordToS3*"
     data_tpl.has_resource_properties(
         "AWS::S3::BucketPolicy",
         {
@@ -57,7 +57,7 @@ def test_s105_recordings_bucket_policy_denies_modify_on_ivs_prefix(synthesized_s
                         "Sid": "DenyModifyOriginalIvsRecordings",
                         "Effect": "Deny",
                         "Action": ["s3:PutObject", "s3:DeleteObject"],
-                        "Condition": {"ArnNotEquals": {"aws:PrincipalArn": slr_arn}},
+                        "Condition": {"ArnNotLike": {"aws:PrincipalArn": slr_arn}},
                     })
                 ])
             }
