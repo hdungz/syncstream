@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, Navigate, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 import { errorMessage } from "../lib/errors";
 import { ErrorNotice, Loading } from "./Feedback";
@@ -43,11 +43,10 @@ export function ProtectedLayout() {
       </a>
       <header className="site-header">
         <Brand />
-        <nav className="app-breadcrumb" aria-label="Điều hướng chính">
-          <Link to="/">Lớp học</Link>
-          {location.pathname.startsWith("/classes/") && (
-            <span>/ Chi tiết lớp</span>
-          )}
+        <nav className="app-breadcrumb" aria-label="Vị trí hiện tại">
+          <Link to="/">Bảng điều khiển</Link>
+          {location.pathname.startsWith("/classes/") && <span>/ Lớp học</span>}
+          {location.pathname === "/calendar" && <span>/ Lịch học</span>}
           {sessionPage && <span>/ Buổi học</span>}
         </nav>
         <div className="account">
@@ -93,13 +92,29 @@ export function ProtectedLayout() {
           </button>
         </div>
       </header>
-      <main
-        id="main-content"
-        className={sessionPage ? "session-container" : "container"}
-      >
-        <ErrorNotice message={error} />
-        <Outlet />
-      </main>
+      <div className="app-body">
+        <nav className="global-nav" aria-label="Điều hướng chính">
+          <NavLink end to="/">
+            <span className="nav-icon" aria-hidden="true">
+              ▦
+            </span>
+            <span>Bảng điều khiển</span>
+          </NavLink>
+          <NavLink to="/calendar">
+            <span className="nav-icon" aria-hidden="true">
+              ▤
+            </span>
+            <span>Lịch</span>
+          </NavLink>
+        </nav>
+        <main
+          id="main-content"
+          className={sessionPage ? "session-container" : "container"}
+        >
+          <ErrorNotice message={error} />
+          <Outlet />
+        </main>
+      </div>
     </>
   );
 }

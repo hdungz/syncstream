@@ -163,4 +163,51 @@ describe("isolated mock preview", () => {
     expect(document.querySelector("video")).toBeNull();
     expect(screen.getByText("Bản xem lại sẽ có ở giai đoạn 2")).toBeDefined();
   });
+
+  it("dashboard shows class stats and the to-do panel", async () => {
+    open("/");
+    await screen.findByRole("heading", { name: "Bảng điều khiển" });
+    const todo = await screen.findByRole("complementary", {
+      name: "Việc cần làm",
+    });
+    expect(todo.textContent).toContain("Sắp diễn ra");
+    expect(todo.textContent).toContain("Tuần 11: Serverless và hàng đợi");
+    expect(todo.textContent).toContain("Bản ghi mới");
+    // Test đầu file đã tạo thêm một lớp trong bộ nhớ mock, nên đếm "ít nhất 3".
+    expect(
+      screen.getAllByRole("list", { name: "Tổng quan lớp" }).length,
+    ).toBeGreaterThanOrEqual(3);
+    expect(
+      screen.getByRole("navigation", { name: "Điều hướng chính" }).textContent,
+    ).toContain("Lịch");
+  });
+
+  it("class home groups sessions into weekly modules with a course menu", async () => {
+    open("/classes/cloud");
+    await screen.findByRole("heading", { name: "Học phần theo tuần" });
+    const menu = screen.getByRole("navigation", { name: "Mục của lớp" });
+    expect(menu.textContent).toContain("Trang chủ");
+    expect(menu.textContent).toContain("Buổi học");
+    expect(
+      screen.getByRole("heading", { name: /Tuần 8: Kiến trúc ứng dụng/ }),
+    ).toBeDefined();
+    expect(
+      screen.getAllByText(/^Tuần \d{2}\/\d{2} – \d{2}\/\d{2}/).length,
+    ).toBeGreaterThan(1);
+    fireEvent.click(screen.getByRole("link", { name: "Buổi học" }));
+    await screen.findByRole("table", { name: "Danh sách buổi học" });
+  });
+
+  it("calendar shows a month grid with sessions from every class", async () => {
+    open("/calendar");
+    await screen.findByRole("heading", { name: "Lịch học" });
+    const grid = await screen.findByRole("grid");
+    expect(grid.querySelectorAll(".calendar-event").length).toBeGreaterThan(0);
+    expect(
+      screen.getByRole("list", { name: "Chú thích màu lớp" }).textContent,
+    ).toContain("Cơ sở dữ liệu");
+    const title = screen.getByRole("grid").getAttribute("aria-label");
+    fireEvent.click(screen.getByRole("button", { name: "Tháng sau" }));
+    expect(screen.getByRole("grid").getAttribute("aria-label")).not.toBe(title);
+  });
 });

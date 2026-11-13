@@ -21,8 +21,11 @@ Người dùng mặc định là giáo viên. Chọn vai trò ở phần tài kh
 | Màn hình             | Đường dẫn                     |
 | -------------------- | ----------------------------- |
 | Đăng nhập            | `/login`                      |
-| Danh sách lớp        | `/`                           |
-| Chi tiết lớp         | `/classes/cloud`              |
+| Bảng điều khiển      | `/`                           |
+| Lịch chung           | `/calendar`                   |
+| Trang chủ lớp        | `/classes/cloud`              |
+| Buổi học của lớp     | `/classes/cloud/sessions`     |
+| Lịch của lớp         | `/classes/cloud/calendar`     |
 | Trực tiếp, giáo viên | `/sessions/live?role=teacher` |
 | Trực tiếp, sinh viên | `/sessions/live?role=student` |
 | Nội dung READY       | `/sessions/ready`             |
@@ -34,6 +37,8 @@ Chat có ba tin nhắn ban đầu, gửi tin nhắn hiển thị ngay tại ch�
 ## Thiết kế
 
 Tham khảo các mẫu tương tác, không dùng logo, tên hay nhận diện của sản phẩm tham khảo:
+
+- **Canvas LMS (cách tổ chức, 13/11/2026):** menu toàn trang dọc màu tối bên trái (Bảng điều khiển, Lịch); bảng điều khiển gồm thẻ lớp có số buổi, buổi sắp tới, bản ghi và nhãn "Đang phát", cột phải "Việc cần làm" (đang phát, sắp diễn ra trong 14 ngày, bản ghi mới). Trang lớp có dải màu lớp, menu của lớp bên trái (Trang chủ, Buổi học, Lịch), cột phải là mã lớp và việc cần làm của lớp. Trang chủ lớp có khung buổi đang phát, bản ghi mới nhất kèm tóm tắt và "Học phần theo tuần" (buổi học nhóm theo tuần, tuần này và các tuần sau mở sẵn). Lịch tháng bắt đầu thứ Hai theo giờ Việt Nam, mỗi lớp một màu; dưới 760 px chuyển thành danh sách theo ngày. Chỉ dùng API đang có; thông báo, bài tập, quiz chưa có nên không hiện trong menu.
 
 - **Google Classroom / Microsoft Teams for Education:** app bar 56 px, tên sản phẩm và breadcrumb, tài khoản; lưới thẻ lớp khoảng 300 px với dải màu đặc theo hash id (sáu màu trầm). Thẻ hiển thị buổi LIVE, buổi sắp tới hoặc buổi gần nhất, trạng thái và mã lớp chỉ dành cho giáo viên. Tạo/tham gia lớp mở hộp thoại nhỏ.
 - **Canvas / Teams:** tiêu đề lớp và mã tham gia, tab “Buổi học”, danh sách dày vừa phải gồm thời gian, tiêu đề, ba trạng thái độc lập, nút vào phòng/xem lại. Tạo buổi học qua hộp thoại.

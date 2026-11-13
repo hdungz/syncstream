@@ -1,10 +1,13 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import type { Model } from "../api/client";
+import { useAllSessions } from "../hooks/useAllSessions";
+import type { ClassSession } from "../hooks/useAllSessions";
+import { classColor } from "../lib/classColor";
+import { UpcomingPanel } from "../components/UpcomingPanel";
 import { useAuth } from "../hooks/useAuth";
-import { useResource } from "../hooks/useResource";
 import { AppError, errorMessage } from "../lib/errors";
 import { dateTime } from "../lib/format";
 import { EmptyState, ErrorNotice, Loading } from "../components/Feedback";
@@ -12,26 +15,24 @@ import { CopyField } from "../components/CopyField";
 import { Dialog } from "../components/Dialog";
 import { SessionBadge } from "../components/StatusBadges";
 
-function ClassCard({ classroom }: { classroom: Model<"ClassOut"> }) {
-  const load = useCallback(
-    (signal: AbortSignal) => api.sessions(classroom.id, signal),
-    [classroom.id],
-  );
-  const { data, loading, error, retry } = useResource(load);
-  const sorted = [...(data ?? [])].sort((a, b) =>
+function ClassCard({
+  classroom,
+  sessions,
+}: {
+  classroom: Model<"ClassOut">;
+  sessions: ClassSession[];
+}) {
+  const sorted = [...sessions].sort((a, b) =>
     a.scheduled_at.localeCompare(b.scheduled_at),
   );
-  const next =
-    sorted.find((s) => s.status.session_status === "LIVE") ??
-    sorted.find((s) => s.status.session_status === "SCHEDULED") ??
-    sorted.at(-1);
-  const color =
-    [...classroom.id].reduce(
-      (hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0,
-      0,
-    ) % 6;
+  const live = sorted.find((s) => s.status.session_status === "LIVE");
+  const upcoming = sorted.filter(
+    (s) => s.status.session_status === "SCHEDULED",
+  );
+  const ready = sorted.filter((s) => s.status.processing_status === "READY");
+  const next = live ?? upcoming[0] ?? sorted.at(-1);
   return (
-    <article className={`class-card class-color-${color}`}>
+    <article className={`class-card class-color-${classColor(classroom.id)}`}>
       <header className="class-card-header">
         <h2>
           <Link to={`/classes/${classroom.id}`}>{classroom.name}</Link>
@@ -41,35 +42,53 @@ function ClassCard({ classroom }: { classroom: Model<"ClassOut"> }) {
             ? "Giáo viên · Lớp bạn giảng dạy"
             : "Sinh viên · Lớp đã tham gia"}
         </p>
+        {live && (
+          <span className="card-live">
+            <span className="live-dot" aria-hidden="true" /> Đang phát
+          </span>
+        )}
       </header>
       <div className="class-card-body">
-        {loading && <Loading>Đang tải buổi học…</Loading>}
-        <ErrorNotice message={error} retry={retry} />
-        {!loading &&
-          !error &&
-          (next ? (
-            <>
-              <p className="small muted">
-                {next.status.session_status === "ENDED"
+        <ul className="card-stats" aria-label="Tổng quan lớp">
+          <li>
+            <strong>{sessions.length}</strong> buổi học
+          </li>
+          <li>
+            <strong>{upcoming.length}</strong> sắp tới
+          </li>
+          <li>
+            <strong>{ready.length}</strong> bản ghi
+          </li>
+        </ul>
+        {next ? (
+          <>
+            <p className="small muted">
+              {next === live
+                ? "Đang diễn ra"
+                : next.status.session_status === "ENDED"
                   ? "Buổi học gần nhất"
                   : "Buổi học tiếp theo"}
-              </p>
-              <h3>
-                <Link to={`/sessions/${next.id}`}>{next.title}</Link>
-              </h3>
-              <time className="small muted" dateTime={next.scheduled_at}>
-                {dateTime(next.scheduled_at)}
-              </time>
-              <SessionBadge status={next.status.session_status} />
-            </>
-          ) : (
-            <p className="muted">Chưa có buổi học.</p>
-          ))}
+            </p>
+            <h3>
+              <Link to={`/sessions/${next.id}`}>{next.title}</Link>
+            </h3>
+            <time className="small muted" dateTime={next.scheduled_at}>
+              {dateTime(next.scheduled_at)}
+            </time>
+            <SessionBadge status={next.status.session_status} />
+          </>
+        ) : (
+          <p className="muted">Chưa có buổi học.</p>
+        )}
       </div>
       <footer className="class-card-footer">
         {classroom.my_role === "teacher" && classroom.join_code && (
           <CopyField label="Mã lớp" value={classroom.join_code} />
         )}
+        <nav className="card-links" aria-label={`Lối tắt ${classroom.name}`}>
+          <Link to={`/classes/${classroom.id}/sessions`}>Buổi học</Link>
+          <Link to={`/classes/${classroom.id}/calendar`}>Lịch</Link>
+        </nav>
         <Link className="button ghost compact" to={`/classes/${classroom.id}`}>
           Vào lớp học
         </Link>
@@ -80,7 +99,8 @@ function ClassCard({ classroom }: { classroom: Model<"ClassOut"> }) {
 
 export function ClassesPage() {
   const { user } = useAuth();
-  const { data: classes, error, loading, retry } = useResource(api.classes);
+  const { data, error, loading, retry } = useAllSessions();
+  const classes = data?.classes;
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
@@ -111,7 +131,7 @@ export function ClassesPage() {
     <>
       <div className="page-heading">
         <div>
-          <h1>Lớp học</h1>
+          <h1>Bảng điều khiển</h1>
           <p className="muted">
             {classes?.length ?? "—"} lớp học{" "}
             {teacher ? "đang giảng dạy" : "đã tham gia"}
@@ -121,22 +141,34 @@ export function ClassesPage() {
           {action}
         </button>
       </div>
-      <section aria-label="Danh sách lớp học">
-        <ErrorNotice message={error} retry={retry} />
-        {loading && <Loading>Đang tải lớp học…</Loading>}
-        {classes?.length === 0 && (
-          <EmptyState title="Bạn chưa có lớp học.">
-            <button className="button secondary" onClick={() => setOpen(true)}>
-              {action}
-            </button>
-          </EmptyState>
-        )}
-        <div className="class-grid">
-          {classes?.map((classroom) => (
-            <ClassCard key={classroom.id} classroom={classroom} />
-          ))}
-        </div>
-      </section>
+      <div className="with-aside">
+        <section aria-label="Danh sách lớp học">
+          <ErrorNotice message={error} retry={retry} />
+          {loading && <Loading>Đang tải lớp học…</Loading>}
+          {classes?.length === 0 && (
+            <EmptyState title="Bạn chưa có lớp học.">
+              <button
+                className="button secondary"
+                onClick={() => setOpen(true)}
+              >
+                {action}
+              </button>
+            </EmptyState>
+          )}
+          <div className="class-grid">
+            {classes?.map((classroom) => (
+              <ClassCard
+                key={classroom.id}
+                classroom={classroom}
+                sessions={data!.sessions.filter(
+                  (s) => s.class_id === classroom.id,
+                )}
+              />
+            ))}
+          </div>
+        </section>
+        {data && <UpcomingPanel sessions={data.sessions} />}
+      </div>
       {open && (
         <Dialog title={action} onClose={() => setOpen(false)}>
           <ErrorNotice message={formError} />
