@@ -1,5 +1,8 @@
 name: Deploy (OIDC)
 
+# Push lên main: chỉ chạy cdk diff để xem trước thay đổi.
+# Deploy thật: bấm tay "Run workflow" (workflow_dispatch) sau khi đã xem diff (AGENTS.md mục 4).
+# --exclusively: chỉ deploy App và Pipeline, không kéo theo Network/Data/Auth (đổi các stack đó thì deploy tay, Lead duyệt).
 on:
   push:
     branches: [main]
@@ -15,7 +18,7 @@ concurrency:
 
 jobs:
   deploy:
-    name: Triển khai App & Pipeline qua AWS OIDC
+    name: Diff (push) hoặc triển khai (bấm tay) App & Pipeline qua AWS OIDC
     runs-on: ubuntu-latest
     env:
       AWS_REGION: ap-south-1
@@ -52,9 +55,11 @@ jobs:
             --query 'TemplateBody.Resources.IvsPlaybackKey.Properties.PublicKeyMaterial' \
             --output text > infra/keys/ivs-playback-public.pem
 
-      - name: Xem diff và triển khai App + Pipeline
+      - name: Xem diff App + Pipeline
         working-directory: infra
-        run: |
-          npx aws-cdk@2.1147.0 diff SyncStream-dev-App SyncStream-dev-Pipeline
-          npx aws-cdk@2.1147.0 deploy SyncStream-dev-App SyncStream-dev-Pipeline --require-approval never
+        run: npx aws-cdk@2.1147.0 diff --exclusively SyncStream-dev-App SyncStream-dev-Pipeline
 
+      - name: Triển khai App + Pipeline (chỉ khi bấm tay)
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: infra
+        run: npx aws-cdk@2.1147.0 deploy --exclusively SyncStream-dev-App SyncStream-dev-Pipeline --require-approval never
