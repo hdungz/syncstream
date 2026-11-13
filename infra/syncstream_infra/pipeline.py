@@ -175,10 +175,16 @@ class PipelineStack(cdk.Stack):
             resources=[recordings.arn_for_objects("derived/*/audio.m4a"),
                        recordings.arn_for_objects("derived/*/transcribe.json")],
         ))
+        # Transcribe dùng quyền của người gọi: cần ListBucket trên bucket và PutObject nơi ghi kết quả
+        # (tài liệu Transcribe, "Permissions required for IAM roles"). Trước khi tạo job, Transcribe ghi thử
+        # một file kiểm tra quyền ghi, nên cấp cả derived/* và file kiểm tra ở gốc bucket. ivs/* vẫn được
+        # bucket policy chặn ghi.
+        self.transcribe_step.add_to_role_policy(iam.PolicyStatement(
+            actions=["s3:ListBucket"], resources=[recordings.bucket_arn]))
         self.transcribe_step.add_to_role_policy(iam.PolicyStatement(
             actions=["s3:PutObject"],
-            resources=[recordings.arn_for_objects("derived/*/transcribe.json"),
-                       recordings.arn_for_objects("derived/*/transcript.json")],
+            resources=[recordings.arn_for_objects("derived/*"),
+                       recordings.arn_for_objects(".write_access_check_file.temp")],
         ))
 
         # --- SUMMARIZE: Lambda ngoài VPC, giới hạn concurrency = 3 ---
