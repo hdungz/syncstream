@@ -28,13 +28,15 @@ def lambdas(dispatcher, monkeypatch, session_row):
     monkeypatch.setenv("RECORDINGS_BUCKET", "bucket")
     monkeypatch.setattr(mods["handler"], "_stepfunctions", lambda: sfn)
     monkeypatch.setattr(mods["status_sync"], "_stepfunctions", lambda: sfn)
-    s3, ivs = FakeS3(), FakeIvs()
+
+    s3, ivs, ivschat = FakeS3(), FakeIvs(), FakeIvsChat()
     monkeypatch.setattr(mods["publish"], "_s3", lambda: s3)
     monkeypatch.setattr(mods["reconciler"], "_s3", lambda: s3)
     monkeypatch.setattr(mods["reconciler"], "_ivs", lambda: ivs)
+    monkeypatch.setattr(mods["reconciler"], "_ivschat", lambda: ivschat)
     row = session_row
     row.db.execute("UPDATE sessions SET channel_arn = %s WHERE id = %s", (CHANNEL_ARN, row.id))
-    yield type("L", (), {**mods, "sfn": sfn, "s3": s3, "ivs": ivs, "row": row, "id": row.id})
+    yield type("L", (), {**mods, "sfn": sfn, "s3": s3, "ivs": ivs, "ivschat": ivschat, "row": row, "id": row.id})
     mods["handler"]._discard_connection()
     for name in mods:
         sys.modules.pop(name, None)
@@ -56,27 +58,79 @@ class FakeS3:
                                     for k in sorted(objects) if k.startswith(Prefix)]}
         return Paginator()
 
-
 class FakeIvs:
     def __init__(self):
         self.live, self.stopped, self.deleted_keys = False, [], []
+        self.channels = []
+        self.tags = {}
+        self.deleted_channels = []
 
     def get_stream(self, channelArn):
         if not self.live:
-            raise ClientError({"Error": {"Code": "ChannelNotBroadcasting", "Message": ""}}, "GetStream")
-        return {"stream": {"state": "LIVE", "startTime": datetime(2026, 11, 11, 9, tzinfo=timezone.utc)}}
+            raise ClientError(
+                {"Error": {"Code": "ChannelNotBroadcasting", "Message": ""}},
+                "GetStream",
+            )
+        return {
+            "stream": {
+                "state": "LIVE",
+                "startTime": datetime(2026, 11, 11, 9, tzinfo=timezone.utc),
+            }
+        }
 
     def stop_stream(self, channelArn):
         self.stopped.append(channelArn)
 
     def get_paginator(self, name):
+        client = self
+
         class Paginator:
-            def paginate(self, channelArn):
-                yield {"streamKeys": [{"arn": "arn:key/1"}]}
+            def paginate(self, **kwargs):
+                if name == "list_stream_keys":
+                    yield {"streamKeys": [{"arn": "arn:key/1"}]}
+                elif name == "list_channels":
+                    yield {"channels": client.channels}
+
         return Paginator()
 
     def delete_stream_key(self, arn):
         self.deleted_keys.append(arn)
+
+    def delete_channel(self, arn):
+        if arn in self.deleted_channels:
+            raise ClientError(
+                {
+                    "Error": {
+                        "Code": "ResourceNotFoundException",
+                        "Message": "Channel not found",
+                    }
+                },
+                "DeleteChannel",
+            )
+
+        self.deleted_channels.append(arn)
+
+    def list_tags_for_resource(self, resourceArn):
+        return {"tags": self.tags.get(resourceArn, {})}
+
+
+class FakeIvsChat:
+    def __init__(self):
+        self.deleted_rooms = []
+
+    def delete_room(self, identifier):
+        if identifier in self.deleted_rooms:
+            raise ClientError(
+                {
+                    "Error": {
+                        "Code": "ResourceNotFoundException",
+                        "Message": "Room not found",
+                    }
+                },
+                "DeleteRoom",
+            )
+
+        self.deleted_rooms.append(identifier)
 
 
 def snap(L):
@@ -307,4 +361,128 @@ def test_reconciler_case4_syncs_missed_terminal_status(lambdas):
 
 def test_reconciler_emits_metric(lambdas, capsys):
     lambdas.reconciler.handler({}, None)
+    assert '"ReconcilerFixes": 0' in capsys.readouterr().out
+# ---------------- S2.09 IVS cleanup ----------------
+
+def test_cleanup_recorded_session_deletes_channel_and_chat_room(lambdas):
+    L = lambdas
+    room_arn = "arn:aws:ivschat:us-west-2:123456789012:room/test-room"
+
+    setcols(
+        L,
+        recording_status="RECORDED",
+        chat_room_arn=room_arn,
+    )
+
+    cleaned = L.reconciler.cleanup_recorded_resources(L.row.db)
+
+    assert L.ivs.deleted_channels == [CHANNEL_ARN]
+    assert L.ivschat.deleted_rooms == [room_arn]
+    assert str(L.id) in cleaned
+    assert "channel_deleted" in cleaned[str(L.id)]
+    assert "chat_room_deleted" in cleaned[str(L.id)]
+
+
+def test_cleanup_does_not_delete_resources_before_recorded(lambdas):
+    L = lambdas
+    room_arn = "arn:aws:ivschat:us-west-2:123456789012:room/test-room"
+
+    setcols(
+        L,
+        recording_status="RECORDING",
+        chat_room_arn=room_arn,
+    )
+
+    cleaned = L.reconciler.cleanup_recorded_resources(L.row.db)
+
+    assert cleaned == {}
+    assert L.ivs.deleted_channels == []
+    assert L.ivschat.deleted_rooms == []
+
+# ---------------- S2.09 orphan channel cleanup ----------------
+
+def test_cleanup_deletes_old_orphan_channel(lambdas):
+    L = lambdas
+    orphan_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    orphan_arn = f"arn:aws:ivs:us-west-2:123456789012:channel/orphan"
+
+    L.ivs.channels = [{"arn": orphan_arn}]
+    L.ivs.tags[orphan_arn] = {
+        "project": "syncstream",
+        "session_id": orphan_id,
+        "created_at": str(int(ago(120).timestamp())),
+    }
+
+    deleted = L.reconciler.cleanup_orphan_channels(L.row.db)
+
+    assert deleted == [orphan_id]
+    assert L.ivs.deleted_channels == [orphan_arn]
+
+
+def test_cleanup_keeps_channel_used_by_existing_session(lambdas):
+    L = lambdas
+
+    L.ivs.channels = [{"arn": CHANNEL_ARN}]
+    L.ivs.tags[CHANNEL_ARN] = {
+        "project": "syncstream",
+        "session_id": str(L.id),
+        "created_at": str(int(ago(120).timestamp())),
+    }
+
+    deleted = L.reconciler.cleanup_orphan_channels(L.row.db)
+
+    assert deleted == []
+    assert L.ivs.deleted_channels == []
+
+
+def test_cleanup_keeps_young_or_unmanaged_channels(lambdas):
+    L = lambdas
+    young_arn = "arn:aws:ivs:us-west-2:123456789012:channel/young"
+    unmanaged_arn = "arn:aws:ivs:us-west-2:123456789012:channel/unmanaged"
+
+    L.ivs.channels = [
+        {"arn": young_arn},
+        {"arn": unmanaged_arn},
+    ]
+
+    L.ivs.tags[young_arn] = {
+        "project": "syncstream",
+        "session_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "created_at": str(int(ago(10).timestamp())),
+    }
+
+    L.ivs.tags[unmanaged_arn] = {
+        "project": "another-project",
+    }
+
+    deleted = L.reconciler.cleanup_orphan_channels(L.row.db)
+
+    assert deleted == []
+    assert L.ivs.deleted_channels == []
+
+def test_cleanup_marks_session_and_does_not_delete_again(lambdas):
+    """Lần chạy sau không gọi DeleteChannel/DeleteRoom lại cho buổi đã dọn (ivs_cleaned_at)."""
+    L = lambdas
+    room_arn = "arn:aws:ivschat:us-west-2:123456789012:room/test-room"
+    setcols(L, recording_status="RECORDED", chat_room_arn=room_arn)
+
+    L.reconciler.cleanup_recorded_resources(L.row.db)
+    assert snap(L)["ivs_cleaned_at"] is not None
+    assert snap(L)["channel_arn"] == CHANNEL_ARN  # Giữ lại cho API xem lại.
+
+    assert L.reconciler.cleanup_recorded_resources(L.row.db) == {}
+    assert L.ivs.deleted_channels == [CHANNEL_ARN]
+    assert L.ivschat.deleted_rooms == [room_arn]
+
+
+def test_cleanup_is_not_counted_as_reconciler_fix(lambdas, capsys):
+    """Dọn kênh là việc thường lệ: không cộng vào ReconcilerFixes (metric có alarm gửi email khi > 0)."""
+    L = lambdas
+    setcols(L, recording_status="RECORDED", processing_status="READY",
+            chat_room_arn="arn:aws:ivschat:us-west-2:123456789012:room/test-room")
+
+    result = L.reconciler.handler({}, None)
+
+    assert result["fixed"] == {}
+    assert str(L.id) in result["cleanup"]["recorded"]
     assert '"ReconcilerFixes": 0' in capsys.readouterr().out

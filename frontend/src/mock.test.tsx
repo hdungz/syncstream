@@ -168,6 +168,8 @@ describe("isolated mock preview", () => {
         .getAttribute("aria-current"),
     ).toBe("true");
     expect(screen.queryByText(/giai đoạn 2/)).toBeNull();
+    // S2.09: phòng chat bị xóa sau khi ghi hình xong, trang xem lại không mở chat.
+    expect(screen.queryByLabelText("Tin nhắn cho lớp")).toBeNull();
   });
 
   it("class catalog filters by chip and by the header search", async () => {

@@ -77,6 +77,7 @@ def end_session(session_id: UUID, user: CurrentUser, db: Database, aws: Aws) -> 
     require_class_teacher(role)
     repo.end_session(db, s.id)
     db.refresh(s)
+    # Kênh và phòng chat của buổi đã RECORDED do reconciler xóa (S2.09), một chỗ duy nhất có đánh dấu ivs_cleaned_at.
     if s.channel_arn:
         try:
             aws.end_broadcast(s.channel_arn)
@@ -140,6 +141,10 @@ def get_playback(session_id: UUID, user: CurrentUser, db: Database, aws: Aws, re
 @router.post("/{session_id}/chat-token", summary="Token IVS Chat; giáo viên có thêm quyền xóa tin và ngắt kết nối")
 def chat_token(session_id: UUID, user: CurrentUser, db: Database, aws: Aws) -> ChatTokenOut:
     s, role = get_session_for(db, user, session_id)
+    # S2.09: phòng chat của buổi đã RECORDED bị reconciler xóa; trả 409 thay vì gọi IVS Chat rồi lỗi 502.
+    if s.recording_status == RecordingStatus.RECORDED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Buổi học đã kết thúc, phòng chat không còn hoạt động")
+
     caps = ["SEND_MESSAGE"] + (["DELETE_MESSAGE", "DISCONNECT_USER"] if role == Role.TEACHER else [])
     if not s.chat_room_arn:
         raise HTTPException(status.HTTP_409_CONFLICT, "Buổi học chưa có phòng chat")

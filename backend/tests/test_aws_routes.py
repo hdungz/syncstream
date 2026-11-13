@@ -194,6 +194,20 @@ def test_chat_capabilities_and_display_name(fake_aws, headers, user_id, caps):
     assert fake_aws.calls == [("display_name", user_id),
                               ("create_chat_token", "arn:local:room", user_id, "Tên hiển thị", caps)]
 
+def test_recorded_session_rejects_chat_token(fake_aws):
+    provision_seeded_session(
+        recording_status="RECORDED",
+        chat_room_arn="arn:local:room",
+    )
+
+    response = client.post(
+        f"/api/sessions/{DEMO_SCHEDULED}/chat-token",
+        headers=T,
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Buổi học đã kết thúc, phòng chat không còn hoạt động"
+    assert fake_aws.calls == []
 
 @pytest.mark.parametrize("suffix", ["broadcast", "playback", "chat-token"])
 def test_outsiders_get_404_before_aws(fake_aws, suffix):

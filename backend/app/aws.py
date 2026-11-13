@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -51,7 +52,12 @@ class AwsGateway:
 
     @staticmethod
     def _tags(session_id: UUID, class_id: UUID) -> dict[str, str]:
-        return {"project": "syncstream", "session_id": str(session_id), "class_id": str(class_id)}
+        return {
+            "project": "syncstream",
+            "session_id": str(session_id),
+            "class_id": str(class_id),
+            "created_at": str(int(time.time())),
+        }
 
     def create_channel(self, session_id: UUID, class_id: UUID) -> ChannelInfo:
         result = self._client("ivs").create_channel(
@@ -65,7 +71,11 @@ class AwsGateway:
         return ChannelInfo.from_response(self._client("ivs").get_channel(arn=arn)["channel"])
 
     def delete_channel(self, arn: str) -> None:
-        self._client("ivs").delete_channel(arn=arn)
+        client = self._client("ivs")
+        try:
+            client.delete_channel(arn=arn)
+        except client.exceptions.ResourceNotFoundException:
+            pass
 
     def get_stream_key(self, channel_arn: str) -> str:
         client = self._client("ivs")
@@ -110,7 +120,11 @@ class AwsGateway:
         return result["arn"]
 
     def delete_room(self, arn: str) -> None:
-        self._client("ivschat").delete_room(identifier=arn)
+        client = self._client("ivschat")
+        try:
+            client.delete_room(identifier=arn)
+        except client.exceptions.ResourceNotFoundException:
+            pass
 
     def create_chat_token(self, room_arn: str, user_id: str, display_name: str,
                           capabilities: list[str]) -> tuple[str, datetime]:

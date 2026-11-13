@@ -1238,23 +1238,6 @@ dialog::backdrop {
   color: #bdc5cf;
 }
 
-.ready-chat {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  overflow: hidden;
-}
-.ready-chat > summary {
-  padding: 16px 20px;
-  font-weight: 500;
-}
-.ready-chat .chat-panel {
-  height: 480px;
-  position: static;
-  border-left: 0;
-  border-top: 1px solid var(--border);
-}
-
 /* Trình phát trực tiếp: chỉ phát/tạm dừng, âm lượng, toàn màn hình; không có thanh tua. */
 .live-controls {
   position: absolute;
@@ -2092,4 +2075,8 @@ dialog::backdrop {
 .replay-anchor {
   /* Header dính 68px: chừa chỗ để khi cuộn lên trình phát không bị header che. */
   scroll-margin-top: 84px;
+}
+/* Buổi đã kết thúc không còn khung chat (S2.09): nội dung chiếm hết chiều ngang. */
+.watch-grid.no-chat {
+  grid-template-columns: minmax(0, 1fr);
 }

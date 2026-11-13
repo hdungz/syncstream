@@ -27,6 +27,7 @@ from functools import cache
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
+from uuid import UUID
 
 import handler as base
 import status_sync
@@ -46,6 +47,9 @@ def _s3():
 def _ivs():
     return boto3.client("ivs", config=_CONFIG)
 
+@cache
+def _ivschat():
+    return boto3.client("ivschat", config=_CONFIG)
 
 def _now():
     return datetime.now(timezone.utc)
@@ -190,6 +194,132 @@ def reconcile_recording(connection, session, bucket):
                       logging.ERROR)
     return fixes
 
+CLEANUP_BATCH = 20  # Giới hạn mỗi lần chạy: DeleteChannel/DeleteRoom có hạn mức gọi API.
+
+
+def _delete_ignoring_missing(call, **kwargs):
+    """Xóa một tài nguyên IVS; đã không còn (ResourceNotFound) cũng tính là xong."""
+    try:
+        call(**kwargs)
+        return True, None
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] == "ResourceNotFoundException":
+            return True, None
+        return False, str(exc)[:300]
+
+
+def cleanup_recorded_resources(connection):
+    """S2.09: xóa kênh IVS và phòng chat của buổi đã RECORDED, đánh dấu ivs_cleaned_at để không gọi lại.
+
+    channel_arn và chat_room_arn giữ nguyên trong DB (API xem lại cần channel_arn); chỉ ivs_cleaned_at đổi.
+    Lỗi ở một tài nguyên thì buổi đó chưa được đánh dấu và lần chạy sau thử lại.
+    """
+    cleaned = {}
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT id, channel_arn, chat_room_arn
+            FROM sessions
+            WHERE recording_status = 'RECORDED' AND ivs_cleaned_at IS NULL
+              AND (channel_arn IS NOT NULL OR chat_room_arn IS NOT NULL)
+            ORDER BY recorded_at NULLS FIRST
+            LIMIT %s
+        """, (CLEANUP_BATCH,))
+        sessions = cursor.fetchall()
+    connection.commit()
+
+    for session in sessions:
+        sid = str(session["id"])
+        fixes, ok = [], True
+        targets = (
+            ("channel", session["channel_arn"], _ivs().delete_channel, {"arn": session["channel_arn"]}),
+            ("chat_room", session["chat_room_arn"], _ivschat().delete_room,
+             {"identifier": session["chat_room_arn"]}),
+        )
+        for kind, arn, call, kwargs in targets:
+            if not arn:
+                continue
+            done, error = _delete_ignoring_missing(call, **kwargs)
+            if done:
+                fixes.append(f"{kind}_deleted")
+            else:
+                ok = False
+                base._log({"session_id": sid, "message": f"{kind}_cleanup_failed", "error": error}, logging.ERROR)
+        if ok:
+            with connection.cursor() as cursor:
+                cursor.execute("UPDATE sessions SET ivs_cleaned_at = now() WHERE id = %s AND ivs_cleaned_at IS NULL",
+                               (session["id"],))
+            connection.commit()
+            cleaned[sid] = fixes
+    return cleaned
+
+
+def cleanup_orphan_channels(connection):
+    """Xóa channel SyncStream không còn session tương ứng trong DB."""
+    deleted = []
+    client = _ivs()
+    now = int(time.time())
+    grace_period = 60 * 60  # Chờ 1 giờ để tránh race condition khi tạo session.
+
+    paginator = client.get_paginator("list_channels")
+
+    for page in paginator.paginate():
+        for channel in page.get("channels", []):
+            arn = channel["arn"]
+
+            try:
+                response = client.list_tags_for_resource(resourceArn=arn)
+                tags = response.get("tags", {})
+
+                if tags.get("project") != "syncstream":
+                    continue
+
+                session_id = tags.get("session_id")
+                created_at = tags.get("created_at")
+
+                # Không xóa tài nguyên cũ thiếu metadata.
+                if not session_id or not created_at:
+                    continue
+
+                try:
+                    UUID(session_id)
+                    created_timestamp = int(created_at)
+                except (ValueError, TypeError):
+                    continue
+
+                if now - created_timestamp < grace_period:
+                    continue
+
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT 1 FROM sessions WHERE id = %s",
+                        (session_id,),
+                    )
+                    exists = cursor.fetchone()
+
+                if exists:
+                    continue
+
+                client.delete_channel(arn=arn)
+                deleted.append(session_id)
+
+                base._log({
+                    "session_id": session_id,
+                    "message": "orphan_channel_deleted",
+                    "channel_arn": arn,
+                })
+
+            except ClientError as exc:
+                if exc.response["Error"]["Code"] == "ResourceNotFoundException":
+                    continue
+
+                base._log({
+                    "message": "orphan_channel_cleanup_failed",
+                    "channel_arn": arn,
+                    "error": str(exc)[:300],
+                }, logging.ERROR)
+
+    connection.commit()
+    return deleted
 
 def handler(event, context):
     bucket = os.environ["RECORDINGS_BUCKET"]
@@ -237,10 +367,26 @@ def handler(event, context):
         base._discard_connection()
         raise
 
+    # S2.09: dọn kênh và phòng chat là việc thường lệ, không phải "sửa" buổi kẹt: ghi log riêng và không cộng vào
+    # ReconcilerFixes (metric đó có alarm gửi email khi > 0). Lỗi dọn không làm hỏng lần đối soát.
+    cleanup = {}
+    try:
+        cleanup["recorded"] = cleanup_recorded_resources(connection)
+    except Exception as exc:  # noqa: BLE001
+        base._discard_connection()
+        base._log({"message": "recorded_resource_cleanup_failed", "error": str(exc)[:300]}, logging.ERROR)
+    try:
+        cleanup["orphan_channels"] = cleanup_orphan_channels(base._get_connection())
+    except Exception as exc:  # noqa: BLE001
+        base._discard_connection()
+        base._log({"message": "orphan_channel_cleanup_failed", "error": str(exc)[:300]}, logging.ERROR)
+    if any(cleanup.values()):
+        base._log({"message": "ivs_cleanup", **cleanup})
+
     for session_id, what in fixed.items():
         base._log({"session_id": session_id, "message": "reconciler_fixed", "fixes": what})
     # Embedded Metric Format: số buổi phải sửa trong lần chạy (Kiến trúc mục 8, alarm khi > 0).
     print(json.dumps({"_aws": {"Timestamp": int(time.time() * 1000), "CloudWatchMetrics": [{
         "Namespace": "SyncStream/Pipeline", "Dimensions": [[]],
         "Metrics": [{"Name": "ReconcilerFixes", "Unit": "Count"}]}]}, "ReconcilerFixes": len(fixed)}))
-    return {"checked": len(stale), "fixed": fixed}
+    return {"checked": len(stale), "fixed": fixed, "cleanup": cleanup}

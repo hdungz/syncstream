@@ -71,6 +71,8 @@ class SessionRow(Base):
     processing_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # S2.09: reconciler đã xóa kênh IVS và phòng chat của buổi (sau RECORDED); channel_arn vẫn giữ cho xem lại.
+    ivs_cleaned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     summary: Mapped[str | None] = mapped_column(Text)
     duration_s: Mapped[float | None]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
