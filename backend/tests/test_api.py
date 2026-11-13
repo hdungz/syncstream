@@ -88,13 +88,39 @@ def test_search_and_ask():
     assert no == {"grounded": False, "answer": None, "citations": []}
 
 
-def test_search_vietnamese_without_diacritics():
+def test_search_vietnamese_with_and_without_diacritics():
     cid = first_class(S)["id"]
-    response = client.get(f"/api/classes/{cid}/search", params={"q": "tu dong"}, headers=S)
-    assert response.status_code == 200
-    hits = response.json()["hits"]
-    assert hits and "tự động" in hits[0]["snippet"]
-    assert hits[0]["chunk_no"] == 0 and hits[0]["rank"] > 0
+
+    without_diacritics = client.get(
+        f"/api/classes/{cid}/search",
+        params={"q": "tu dong"},
+        headers=S,
+    )
+    with_diacritics = client.get(
+        f"/api/classes/{cid}/search",
+        params={"q": "tự động"},
+        headers=S,
+    )
+
+    assert without_diacritics.status_code == 200
+    assert with_diacritics.status_code == 200
+
+    hits_without = without_diacritics.json()["hits"]
+    hits_with = with_diacritics.json()["hits"]
+
+    assert hits_without
+    assert hits_with
+
+    hit_without = hits_without[0]
+    hit_with = hits_with[0]
+
+    assert hit_without["session_id"] == hit_with["session_id"]
+    assert hit_without["chunk_no"] == hit_with["chunk_no"]
+    assert hit_without["start_s"] == hit_with["start_s"]
+
+    assert hit_without["chunk_no"] == 0
+    assert hit_without["start_s"] == 0.0
+    assert "tự động" in hit_without["snippet"]
 
 
 def test_search_scoped_to_class():
@@ -118,3 +144,213 @@ def test_session_creation_persists_and_join_is_idempotent():
     assert detail.json()["status"]["session_status"] == "SCHEDULED"
     outsider = {"X-Debug-User": "outsider-sub"}
     assert client.get(f"/api/sessions/{response.json()['id']}", headers=outsider).status_code == 404
+
+# S2.08 - bổ sung kiểm thử status, transcript và class search.
+
+
+def test_ready_status_returns_all_expected_states():
+    cid = first_class(S)["id"]
+    session = session_by_title(cid, "Auto Scaling")
+    response = client.get(f"/api/sessions/{session['id']}/status", headers=S)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["session_status"] == "ENDED"
+    assert body["recording_status"] == "RECORDED"
+    assert body["processing_status"] == "READY"
+    assert body["updated_at"]
+
+
+def test_processing_status_keeps_processing_state():
+    cid = first_class(S)["id"]
+    session = session_by_title(cid, "CloudWatch")
+    response = client.get(f"/api/sessions/{session['id']}/status", headers=S)
+
+    assert response.status_code == 200
+    assert response.json()["processing_status"] == "PROCESSING"
+
+
+def test_status_rejects_unknown_session():
+    response = client.get(f"/api/sessions/{uuid4()}/status", headers=S)
+    assert response.status_code == 404
+
+
+def test_status_is_not_visible_to_non_member():
+    cid = first_class(S)["id"]
+    session = session_by_title(cid, "Auto Scaling")
+    outsider = {"X-Debug-Role": "student", "X-Debug-User": str(uuid4())}
+
+    response = client.get(f"/api/sessions/{session['id']}/status", headers=outsider)
+    assert response.status_code == 404
+
+
+def test_ready_transcript_returns_chunks_list():
+    cid = first_class(S)["id"]
+    session = session_by_title(cid, "Auto Scaling")
+    response = client.get(f"/api/sessions/{session['id']}/transcript", headers=S)
+
+    assert response.status_code == 200
+    assert isinstance(response.json()["chunks"], list)
+    assert response.json()["chunks"]
+
+
+def test_transcript_is_unavailable_while_processing():
+    cid = first_class(S)["id"]
+    session = session_by_title(cid, "CloudWatch")
+    response = client.get(f"/api/sessions/{session['id']}/transcript", headers=S)
+
+    assert response.status_code == 409
+
+
+def test_transcript_rejects_unknown_session():
+    response = client.get(f"/api/sessions/{uuid4()}/transcript", headers=S)
+    assert response.status_code == 404
+
+
+def test_transcript_is_not_visible_to_non_member():
+    cid = first_class(S)["id"]
+    session = session_by_title(cid, "Auto Scaling")
+    outsider = {"X-Debug-Role": "student", "X-Debug-User": str(uuid4())}
+
+    response = client.get(f"/api/sessions/{session['id']}/transcript", headers=outsider)
+    assert response.status_code == 404
+
+
+def test_transcript_chunks_contain_text_and_timing():
+    cid = first_class(S)["id"]
+    session = session_by_title(cid, "Auto Scaling")
+    chunks = client.get(
+        f"/api/sessions/{session['id']}/transcript", headers=S
+    ).json()["chunks"]
+
+    assert all(chunk["text"].strip() for chunk in chunks)
+    assert all(chunk["start_s"] >= 0 for chunk in chunks)
+    assert all(chunk["no"] >= 0 for chunk in chunks)
+
+
+def test_transcript_chunk_numbers_are_unique():
+    cid = first_class(S)["id"]
+    session = session_by_title(cid, "Auto Scaling")
+    chunks = client.get(
+        f"/api/sessions/{session['id']}/transcript", headers=S
+    ).json()["chunks"]
+
+    numbers = [chunk["no"] for chunk in chunks]
+    assert len(numbers) == len(set(numbers))
+
+
+def test_transcript_chunk_numbers_are_contiguous():
+    cid = first_class(S)["id"]
+    session = session_by_title(cid, "Auto Scaling")
+    chunks = client.get(
+        f"/api/sessions/{session['id']}/transcript", headers=S
+    ).json()["chunks"]
+
+    numbers = [chunk["no"] for chunk in chunks]
+    assert numbers == list(range(len(numbers)))
+
+
+def test_transcript_start_times_are_chronological():
+    cid = first_class(S)["id"]
+    session = session_by_title(cid, "Auto Scaling")
+    chunks = client.get(
+        f"/api/sessions/{session['id']}/transcript", headers=S
+    ).json()["chunks"]
+
+    starts = [chunk["start_s"] for chunk in chunks]
+    assert starts == sorted(starts)
+
+
+def test_transcript_first_chunk_starts_at_zero():
+    cid = first_class(S)["id"]
+    session = session_by_title(cid, "Auto Scaling")
+    chunks = client.get(
+        f"/api/sessions/{session['id']}/transcript", headers=S
+    ).json()["chunks"]
+
+    assert chunks[0]["start_s"] == 0.0
+
+
+def test_search_returns_expected_response_envelope():
+    cid = first_class(S)["id"]
+    response = client.get(
+        f"/api/classes/{cid}/search",
+        params={"q": "target tracking"},
+        headers=S,
+    )
+
+    assert response.status_code == 200
+    assert isinstance(response.json()["hits"], list)
+
+
+def test_search_target_tracking_finds_expected_chunk():
+    cid = first_class(S)["id"]
+    response = client.get(
+        f"/api/classes/{cid}/search",
+        params={"q": "target tracking"},
+        headers=S,
+    )
+
+    assert response.status_code == 200
+    hits = response.json()["hits"]
+    assert hits
+    assert hits[0]["start_s"] == 120.0
+
+
+def test_search_result_contains_snippet():
+    cid = first_class(S)["id"]
+    response = client.get(
+        f"/api/classes/{cid}/search",
+        params={"q": "target tracking"},
+        headers=S,
+    )
+
+    hit = response.json()["hits"][0]
+    assert isinstance(hit["snippet"], str)
+    assert hit["snippet"].strip()
+
+
+def test_search_with_unmatched_keyword_returns_empty_list():
+    cid = first_class(S)["id"]
+    response = client.get(
+        f"/api/classes/{cid}/search",
+        params={"q": "zzqvxx_not_found"},
+        headers=S,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["hits"] == []
+
+
+def test_search_is_limited_to_twenty_results():
+    cid = first_class(S)["id"]
+    response = client.get(
+        f"/api/classes/{cid}/search",
+        params={"q": "the"},
+        headers=S,
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()["hits"]) <= 20
+
+
+def test_search_rejects_unknown_class():
+    response = client.get(
+        f"/api/classes/{uuid4()}/search",
+        params={"q": "target tracking"},
+        headers=S,
+    )
+    assert response.status_code == 404
+
+
+def test_search_is_not_available_to_non_member():
+    cid = first_class(S)["id"]
+    outsider = {"X-Debug-Role": "student", "X-Debug-User": str(uuid4())}
+
+    response = client.get(
+        f"/api/classes/{cid}/search",
+        params={"q": "target tracking"},
+        headers=outsider,
+    )
+    assert response.status_code == 404
+
