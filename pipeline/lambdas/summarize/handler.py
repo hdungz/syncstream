@@ -42,8 +42,9 @@ USER_TEMPLATE = (
     "Hãy viết tóm tắt buổi học và chia mục lục chương.\n"
     'Định dạng: {{"summary": "<5-8 câu tiếng Việt>", '
     '"chapters": [{{"title": "<tiêu đề ngắn>", "start_chunk": <số thứ tự đoạn>}}]}}\n'
-    "Yêu cầu: từ {min_ch} đến {max_ch} chương; start_chunk là số của một đoạn có thật, tăng dần; "
-    "chương đầu tiên có start_chunk = 0.\n\n{chunks}"
+    "Yêu cầu: tóm tắt đủ 5-8 câu, sửa các từ nghe nhầm theo ngữ cảnh; từ {min_ch} đến {max_ch} chương, "
+    "mỗi chương gom một chủ đề lớn; start_chunk là số của một đoạn có thật, tăng dần, mỗi chương bắt đầu ở "
+    "một đoạn khác nhau; chương đầu tiên có start_chunk = 0.\n\n{chunks}"
 )
 
 
@@ -60,9 +61,15 @@ def _s3():
     return boto3.client("s3")
 
 
+CHUNKS_PER_CHAPTER = 3
+
+
 def chapter_bounds(n_chunks):
-    """Bài rất ngắn không đủ đoạn cho 3 chương thì giảm số chương tối thiểu."""
-    return min(MIN_CHAPTERS, n_chunks), MAX_CHAPTERS
+    """Số chương theo độ dài bài: khoảng 1 chương mỗi 3 đoạn (1,5 phút), từ 3 tới 12.
+    Bài rất ngắn không đủ đoạn cho 3 chương thì giảm số chương tối thiểu."""
+    low = min(MIN_CHAPTERS, n_chunks)
+    high = max(low, min(MAX_CHAPTERS, n_chunks // CHUNKS_PER_CHAPTER))
+    return low, min(high, n_chunks)
 
 
 def validate(result, n_chunks):
@@ -73,9 +80,8 @@ def validate(result, n_chunks):
     if not isinstance(summary, str) or not summary.strip():
         raise InvalidModelOutput("thiếu summary")
     chapters = result.get("chapters")
-    low, high = chapter_bounds(n_chunks)
-    if not isinstance(chapters, list) or not low <= len(chapters) <= high:
-        raise InvalidModelOutput(f"cần {low}-{high} chương, nhận {len(chapters) if isinstance(chapters, list) else chapters!r}")
+    if not isinstance(chapters, list):
+        raise InvalidModelOutput(f"chapters không phải danh sách: {chapters!r}")
     clean, previous = [], -1
     for chapter in chapters:
         title = chapter.get("title") if isinstance(chapter, dict) else None
@@ -84,10 +90,15 @@ def validate(result, n_chunks):
             raise InvalidModelOutput("chương thiếu title")
         if isinstance(start, bool) or not isinstance(start, int) or not 0 <= start < n_chunks:
             raise InvalidModelOutput(f"start_chunk không phải mã đoạn có thật: {start!r}")
-        if start <= previous:
+        if start == previous:
+            continue  # Chương trùng đoạn bắt đầu với chương trước: gộp vào chương trước (giữ tiêu đề đầu).
+        if start < previous:
             raise InvalidModelOutput("start_chunk phải tăng dần")
         previous = start
         clean.append({"title": title.strip(), "start_chunk": start})
+    low, high = chapter_bounds(n_chunks)
+    if not low <= len(clean) <= high:
+        raise InvalidModelOutput(f"cần {low}-{high} chương, nhận {len(clean)}")
     if clean[0]["start_chunk"] != 0:
         raise InvalidModelOutput("chương đầu phải bắt đầu từ đoạn 0")
     return {"summary": summary.strip(), "chapters": clean}
