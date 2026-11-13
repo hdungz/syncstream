@@ -20,10 +20,11 @@ class Config:
     stage: str = os.environ.get("SYNCSTREAM_STAGE", "dev")
 
     # Cấu hình LLM dùng chung cho Lambda summarize (và ask ở giai đoạn 3).
-    # Gọi qua TrollLLM (API kiểu OpenAI), model gemini-3-8-flash (đổi từ gpt-6-luna ngày 13/11/2026).
-    llm_provider: str = os.environ.get("SYNCSTREAM_LLM_PROVIDER", "openai")
+    # Bedrock Claude Haiku 4.5 qua inference profile global (13/11/2026): gọi bằng IAM role, không cần API key.
+    # TrollLLM (provider "openai") gọi từ Lambda bị 400/404 dù cùng request chạy được từ máy cá nhân; vẫn giữ để dự phòng.
+    llm_provider: str = os.environ.get("SYNCSTREAM_LLM_PROVIDER", "bedrock")
     llm_base_url: str = os.environ.get("SYNCSTREAM_LLM_BASE_URL", "https://chat.trollllm.xyz/v1")
-    llm_model: str = os.environ.get("SYNCSTREAM_LLM_MODEL", "gemini-3-8-flash")
+    llm_model: str = os.environ.get("SYNCSTREAM_LLM_MODEL", "global.anthropic.claude-haiku-4-5-20251001-v1:0")
     # Reserved concurrency cho Lambda summarize (Kiến trúc mục 3 & 6: 3).
     # Nếu tài khoản chưa được AWS nâng quota Lambda concurrency >= 103, đặt SYNCSTREAM_SUMMARIZE_CONCURRENCY=0.
     summarize_reserved_concurrency: int = _int_env("SYNCSTREAM_SUMMARIZE_CONCURRENCY", 3)
