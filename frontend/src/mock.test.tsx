@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  within,
   cleanup,
   fireEvent,
   render,
@@ -249,6 +250,94 @@ describe("isolated mock preview", () => {
     ).toBeGreaterThan(1);
     fireEvent.click(screen.getByRole("link", { name: /^Buổi học/ }));
     await screen.findByRole("table", { name: "Danh sách buổi học" });
+  });
+
+  it("student sees Canvas-style modules, opens a text page and submits an assignment", async () => {
+    sessionStorage.setItem("mock-role", "student");
+    open("/classes/web");
+    await screen.findByRole("heading", { name: "Học phần" });
+    expect(
+      screen.queryByRole("heading", { name: "Học phần theo tuần" }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Thêm mục" })).toBeNull();
+    const rule = screen.getByRole("button", { name: "Nội quy lớp học" });
+    fireEvent.click(rule);
+    expect(rule.getAttribute("aria-expanded")).toBe("true");
+    await screen.findByText(/Vào lớp đúng giờ/);
+    expect(
+      screen
+        .getByRole("link", { name: "Tài liệu MDN về HTTP" })
+        .getAttribute("target"),
+    ).toBe("_blank");
+    expect(screen.getByText("Chưa nộp")).toBeDefined();
+    fireEvent.click(screen.getByRole("link", { name: /Bài tập 1/ }));
+    await screen.findByRole("heading", { name: /Bài tập 1/ });
+    fireEvent.change(screen.getByLabelText("Trả lời"), {
+      target: {
+        value: "Dùng cookie HttpOnly, SameSite=Lax và token chống CSRF.",
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Nộp bài" }));
+    await screen.findByText(/Đã nộp lúc/);
+    expect(screen.getByText("Giáo viên chưa chấm.")).toBeDefined();
+  });
+
+  it("teacher adds a module and items, reorders, then grades a submission", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    open("/classes/web");
+    await screen.findByRole("heading", { name: "Học phần" });
+    fireEvent.click(screen.getByRole("button", { name: "Thêm mục" }));
+    fireEvent.change(await screen.findByLabelText("Tên mục"), {
+      target: { value: "Tuần 2: REST API" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    await screen.findByText("Tuần 2: REST API");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Đưa mục Tuần 2: REST API lên" }),
+    );
+    await waitFor(() =>
+      expect(
+        [...document.querySelectorAll(".module-title")].map(
+          (e) => e.textContent,
+        ),
+      ).toEqual(["Thông tin chung", "Tuần 2: REST API", "Tuần 1: Xác thực"]),
+    );
+
+    // Thêm một đường dẫn vào mục mới.
+    const toolbar = screen.getByLabelText("Sửa mục Tuần 2: REST API");
+    fireEvent.click(
+      within(toolbar).getByRole("button", { name: "Thêm nội dung" }),
+    );
+    fireEvent.click(
+      await screen.findByLabelText("Đường dẫn", {
+        selector: "input[type=radio]",
+      }),
+    );
+    fireEvent.change(screen.getByLabelText("Tiêu đề"), {
+      target: { value: "Đặc tả OpenAPI" },
+    });
+    fireEvent.change(
+      screen.getByLabelText("Đường dẫn", { selector: "input[type=url]" }),
+      {
+        target: { value: "https://spec.openapis.org/oas/latest.html" },
+      },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Thêm" }));
+    await screen.findByRole("link", { name: "Đặc tả OpenAPI" });
+
+    // Bài nộp của học sinh ở test trước: giáo viên chấm.
+    fireEvent.click(screen.getByRole("link", { name: /Bài tập 1/ }));
+    const form = await screen.findByRole("form", {
+      name: "Chấm bài của Trần Hoàng Nam",
+    });
+    fireEvent.change(within(form).getByLabelText(/Điểm/), {
+      target: { value: "9" },
+    });
+    fireEvent.change(within(form).getByLabelText("Nhận xét"), {
+      target: { value: "Tốt" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Lưu điểm" }));
+    await screen.findByText("Đã lưu.");
   });
 
   it("calendar shows a month grid with sessions from every class", async () => {

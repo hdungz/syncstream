@@ -42,6 +42,30 @@ const paths = {
     </>
   ),
   plus: <path d="M12 5v14M5 12h14" />,
+  file: (
+    <>
+      <path d="M14 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z" />
+      <path d="M14 3.5V8h4.5" />
+    </>
+  ),
+  text: <path d="M5 6h14M5 10.5h14M5 15h9M5 19.5h6" />,
+  link: (
+    <>
+      <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2" />
+      <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2" />
+    </>
+  ),
+  assignment: (
+    <>
+      <rect x="5" y="4.5" width="14" height="16" rx="2" />
+      <path d="M9 3.5h6v3H9zM8.5 11.5l2 2 4-4M8.5 17h7" />
+    </>
+  ),
+  up: <path d="m6 15 6-6 6 6" />,
+  down: <path d="m6 9 6 6 6-6" />,
+  edit: <path d="M4.5 19.5h4l10-10a2.8 2.8 0 0 0-4-4l-10 10zM13.5 7l3.5 3.5" />,
+  trash: <path d="M5 7h14M10 7V5h4v2M7 7l1 12.5h8L17 7M10.5 10.5v6M13.5 10.5v6" />,
+  download: <path d="M12 4.5v11M7 11l5 5 5-5M5 19.5h14" />,
   image: (
     <>
       <rect x="4" y="5" width="16" height="14" rx="2" />

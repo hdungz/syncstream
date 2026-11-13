@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 
-from .routers import classes, sessions
+from .routers import classes, modules, sessions
 
 app = FastAPI(
     title="SyncStream API",
@@ -12,6 +12,7 @@ app = FastAPI(
 )
 app.include_router(classes.router, prefix="/api")
 app.include_router(sessions.router, prefix="/api")
+app.include_router(modules.router, prefix="/api")
 
 
 @app.get("/healthz", include_in_schema=False)

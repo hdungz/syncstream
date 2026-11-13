@@ -36,3 +36,16 @@ export function timestamp(seconds: number) {
 export function vietnamDateToIso(value: string) {
   return new Date(`${value}:00+07:00`).toISOString();
 }
+
+/** ISO -> giá trị cho input datetime-local theo giờ Việt Nam (ngược với vietnamDateToIso). */
+export function isoToVietnamInput(value: string) {
+  return new Date(new Date(value).getTime() + 7 * 3600000)
+    .toISOString()
+    .slice(0, 16);
+}
+
+export function fileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} MB`;
+}

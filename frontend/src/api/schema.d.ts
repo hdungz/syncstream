@@ -216,6 +216,182 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/classes/{class_id}/modules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Các mục học phần của lớp và nội dung từng mục */
+        get: operations["list_modules_api_classes__class_id__modules_get"];
+        put?: never;
+        /** Tạo mục (giáo viên) */
+        post: operations["create_module_api_classes__class_id__modules_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/modules/{module_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Xóa mục và mọi nội dung trong mục (giáo viên) */
+        delete: operations["delete_module_api_modules__module_id__delete"];
+        options?: never;
+        head?: never;
+        /** Đổi tên hoặc vị trí mục (giáo viên) */
+        patch: operations["update_module_api_modules__module_id__patch"];
+        trace?: never;
+    };
+    "/api/modules/{module_id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Thêm nội dung vào mục (giáo viên) */
+        post: operations["create_item_api_modules__module_id__items_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/module-items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Xóa nội dung (giáo viên) */
+        delete: operations["delete_item_api_module_items__item_id__delete"];
+        options?: never;
+        head?: never;
+        /** Sửa, chuyển mục hoặc đổi vị trí nội dung (giáo viên) */
+        patch: operations["update_item_api_module_items__item_id__patch"];
+        trace?: never;
+    };
+    "/api/module-items/{item_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** URL tải file của nội dung (15 phút) */
+        get: operations["item_file_api_module_items__item_id__file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/classes/{class_id}/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Xin URL tải file lên bucket tài liệu (15 phút)
+         * @description material: giáo viên tải tài liệu/đề bài. submission: học sinh tải bài nộp cho `item_id`. Tối đa 50 MB; chỉ PDF, Office, ZIP, IPYNB, CSV, TXT, MD, PNG, JPG.
+         */
+        post: operations["create_upload_api_classes__class_id__uploads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/module-items/{item_id}/submission": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Nộp hoặc nộp lại bài (học sinh) */
+        put: operations["submit_api_module_items__item_id__submission_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/module-items/{item_id}/submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Danh sách bài nộp (giáo viên) */
+        get: operations["list_submissions_api_module_items__item_id__submissions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Chấm điểm và nhận xét (giáo viên) */
+        patch: operations["grade_api_submissions__submission_id__patch"];
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** URL tải file bài nộp (giáo viên hoặc chính học sinh) */
+        get: operations["submission_file_api_submissions__submission_id__file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -356,10 +532,170 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * FileRef
+         * @description File đã tải lên bucket tài liệu bằng URL lấy từ `POST /classes/{id}/uploads`.
+         */
+        FileRef: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+        };
+        /** FileUrlOut */
+        FileUrlOut: {
+            /** Url */
+            url: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
+        /** GradeIn */
+        GradeIn: {
+            /** Grade */
+            grade?: number | null;
+            /** Feedback */
+            feedback?: string | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** ModuleIn */
+        ModuleIn: {
+            /**
+             * Title
+             * @example Tuần 1: Điện trường
+             */
+            title: string;
+        };
+        /** ModuleItemIn */
+        ModuleItemIn: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "text" | "file" | "link" | "session" | "assignment";
+            /** Title */
+            title: string;
+            /**
+             * Body
+             * @description Nội dung (text) hoặc đề bài (assignment)
+             */
+            body?: string | null;
+            /**
+             * Url
+             * @description Bắt buộc với link
+             */
+            url?: string | null;
+            /** @description Bắt buộc với file; không bắt buộc với assignment (file đề) */
+            file?: components["schemas"]["FileRef"] | null;
+            /**
+             * Session Id
+             * @description Bắt buộc với session; buổi phải thuộc lớp
+             */
+            session_id?: string | null;
+            /** Due At */
+            due_at?: string | null;
+            /** Points */
+            points?: number | null;
+        };
+        /** ModuleItemOut */
+        ModuleItemOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Module Id
+             * Format: uuid
+             */
+            module_id: string;
+            /** Position */
+            position: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "text" | "file" | "link" | "session" | "assignment";
+            /** Title */
+            title: string;
+            /** Body */
+            body: string | null;
+            /** Url */
+            url: string | null;
+            /** File Name */
+            file_name: string | null;
+            /** File Size */
+            file_size: number | null;
+            /** Session Id */
+            session_id: string | null;
+            /** Session Title */
+            session_title: string | null;
+            /** Session Scheduled At */
+            session_scheduled_at: string | null;
+            /** Due At */
+            due_at: string | null;
+            /** Points */
+            points: number | null;
+            /** @description Học sinh: bài nộp của mình */
+            my_submission?: components["schemas"]["SubmissionOut"] | null;
+            /**
+             * Submission Count
+             * @description Giáo viên: số bài đã nộp
+             */
+            submission_count?: number | null;
+        };
+        /**
+         * ModuleItemPatch
+         * @description Chỉ đổi các trường có gửi; gửi null để xóa (body, url, due_at, points).
+         */
+        ModuleItemPatch: {
+            /** Title */
+            title?: string | null;
+            /** Body */
+            body?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Due At */
+            due_at?: string | null;
+            /** Points */
+            points?: number | null;
+            /**
+             * Module Id
+             * @description Chuyển sang mục khác cùng lớp
+             */
+            module_id?: string | null;
+            /** Position */
+            position?: number | null;
+        };
+        /** ModuleOut */
+        ModuleOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /** Position */
+            position: number;
+            /** Items */
+            items: components["schemas"]["ModuleItemOut"][];
+        };
+        /** ModulePatch */
+        ModulePatch: {
+            /** Title */
+            title?: string | null;
+            /**
+             * Position
+             * @description Vị trí mới (0 là đầu tiên)
+             */
+            position?: number | null;
         };
         /** PlaybackOut */
         PlaybackOut: {
@@ -580,6 +916,49 @@ export interface components {
              */
             stream_online: boolean;
         };
+        /** SubmissionIn */
+        SubmissionIn: {
+            /** Text */
+            text?: string | null;
+            file?: components["schemas"]["FileRef"] | null;
+        };
+        /** SubmissionOut */
+        SubmissionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Item Id
+             * Format: uuid
+             */
+            item_id: string;
+            /** Student Name */
+            student_name: string;
+            /** Text */
+            text: string | null;
+            /** File Name */
+            file_name: string | null;
+            /** File Size */
+            file_size: number | null;
+            /**
+             * Submitted At
+             * Format: date-time
+             */
+            submitted_at: string;
+            /**
+             * Late
+             * @description Nộp sau hạn
+             */
+            late: boolean;
+            /** Grade */
+            grade: number | null;
+            /** Feedback */
+            feedback: string | null;
+            /** Graded At */
+            graded_at: string | null;
+        };
         /** TranscriptChunk */
         TranscriptChunk: {
             /** No */
@@ -602,6 +981,42 @@ export interface components {
             duration_s: number;
             /** Chunks */
             chunks: components["schemas"]["TranscriptChunk"][];
+        };
+        /** UploadIn */
+        UploadIn: {
+            /** File Name */
+            file_name: string;
+            /** Content Type */
+            content_type: string;
+            /**
+             * Size
+             * @description Byte, tối đa 50 MB
+             */
+            size: number;
+            /**
+             * Purpose
+             * @enum {string}
+             */
+            purpose: "material" | "submission";
+            /**
+             * Item Id
+             * @description Bắt buộc khi purpose = submission
+             */
+            item_id?: string | null;
+        };
+        /** UploadOut */
+        UploadOut: {
+            /**
+             * Url
+             * @description PUT file lên URL này (hết hạn sau 15 phút) với đúng các header trong `headers`
+             */
+            url: string;
+            /** Headers */
+            headers: {
+                [key: string]: string;
+            };
+            /** Key */
+            key: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -1117,6 +1532,472 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    list_modules_api_classes__class_id__modules_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-debug-user"?: string | null;
+                "x-debug-role"?: components["schemas"]["Role"] | null;
+            };
+            path: {
+                class_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_module_api_classes__class_id__modules_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-debug-user"?: string | null;
+                "x-debug-role"?: components["schemas"]["Role"] | null;
+            };
+            path: {
+                class_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModuleIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_module_api_modules__module_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-debug-user"?: string | null;
+                "x-debug-role"?: components["schemas"]["Role"] | null;
+            };
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_module_api_modules__module_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-debug-user"?: string | null;
+                "x-debug-role"?: components["schemas"]["Role"] | null;
+            };
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModulePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_item_api_modules__module_id__items_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-debug-user"?: string | null;
+                "x-debug-role"?: components["schemas"]["Role"] | null;
+            };
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModuleItemIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleItemOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_item_api_module_items__item_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-debug-user"?: string | null;
+                "x-debug-role"?: components["schemas"]["Role"] | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_item_api_module_items__item_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-debug-user"?: string | null;
+                "x-debug-role"?: components["schemas"]["Role"] | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModuleItemPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    item_file_api_module_items__item_id__file_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-debug-user"?: string | null;
+                "x-debug-role"?: components["schemas"]["Role"] | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileUrlOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_upload_api_classes__class_id__uploads_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-debug-user"?: string | null;
+                "x-debug-role"?: components["schemas"]["Role"] | null;
+            };
+            path: {
+                class_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_api_module_items__item_id__submission_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-debug-user"?: string | null;
+                "x-debug-role"?: components["schemas"]["Role"] | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmissionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_submissions_api_module_items__item_id__submissions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-debug-user"?: string | null;
+                "x-debug-role"?: components["schemas"]["Role"] | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    grade_api_submissions__submission_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-debug-user"?: string | null;
+                "x-debug-role"?: components["schemas"]["Role"] | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GradeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submission_file_api_submissions__submission_id__file_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-debug-user"?: string | null;
+                "x-debug-role"?: components["schemas"]["Role"] | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileUrlOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

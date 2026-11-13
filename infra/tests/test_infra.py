@@ -91,9 +91,13 @@ def test_s206_app_stack_has_state_machine_arn_and_no_s3_recordings_read(synthesi
         stmt.get("Action") == "states:StartExecution" and stmt.get("Resource") == expected_sm_arn
         for stmt in api_statements
     )
+    # Kiến trúc 5.3: API không đọc bucket ghi hình. Quyền đọc duy nhất là bucket tài liệu của chính stack App (S3).
+    [materials_id] = app_tpl.find_resources("AWS::S3::Bucket", {"Properties": {"BucketName": Match.string_like_regexp(
+        "syncstream-materials-")}}).keys()
     s3_read_stmts = [
         stmt for stmt in api_statements
         if any(a.startswith("s3:GetObject") for a in (stmt.get("Action") if isinstance(stmt.get("Action"), list) else [stmt.get("Action", "")]))
+        and materials_id not in json.dumps(stmt.get("Resource"))
     ]
     assert s3_read_stmts == []
 
@@ -332,3 +336,25 @@ def test_s208_api_task_can_invoke_only_the_configured_llm(synthesized_stacks):
     for stmt in bedrock_statements:
         assert stmt["Action"] == "bedrock:InvokeModel"
         assert stmt["Resource"].endswith(CONFIG.llm_model) or stmt["Resource"].endswith(model_id)
+
+
+def test_s3_materials_bucket_private_cors_and_api_scope(synthesized_stacks):
+    """Bucket tài liệu: private, HTTPS, CORS chỉ PUT từ CloudFront; task API chỉ đụng materials/ và submissions/."""
+    app_tpl = synthesized_stacks["app"]
+    buckets = app_tpl.find_resources("AWS::S3::Bucket", {"Properties": {"BucketName": Match.string_like_regexp(
+        "syncstream-materials-")}})
+    [(logical_id, bucket)] = buckets.items()
+    assert bucket["DeletionPolicy"] == "Retain"
+    props = bucket["Properties"]
+    assert props["PublicAccessBlockConfiguration"]["BlockPublicPolicy"] is True
+    [rule] = props["CorsConfiguration"]["CorsRules"]
+    assert rule["AllowedMethods"] == ["PUT"] and rule["AllowedHeaders"] == ["Content-Type"]
+    policies = app_tpl.find_resources("AWS::IAM::Policy")
+    statements = [
+        stmt for lid, res in policies.items() if lid.startswith("ApiTaskTaskRoleDefaultPolicy")
+        for stmt in res["Properties"]["PolicyDocument"]["Statement"]
+        if logical_id in json.dumps(stmt.get("Resource"))
+    ]
+    assert len(statements) == 1
+    resources = json.dumps(statements[0]["Resource"])
+    assert "/materials/*" in resources and "/submissions/*" in resources

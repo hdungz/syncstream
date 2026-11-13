@@ -184,3 +184,114 @@ class AskOut(BaseModel):
     grounded: bool
     answer: str | None = Field(None, description="null khi không tìm thấy trong bài giảng")
     citations: list[Citation] = []
+
+
+# --- Modules kiểu Canvas (S3) ---
+
+ModuleItemKind = Literal["text", "file", "link", "session", "assignment"]
+
+
+class FileRef(BaseModel):
+    """File đã tải lên bucket tài liệu bằng URL lấy từ `POST /classes/{id}/uploads`."""
+    key: str = Field(max_length=500)
+    name: str = Field(min_length=1, max_length=200)
+
+
+class ModuleIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200, examples=["Tuần 1: Điện trường"])
+
+
+class ModulePatch(BaseModel):
+    title: str | None = Field(None, min_length=1, max_length=200)
+    position: int | None = Field(None, ge=0, description="Vị trí mới (0 là đầu tiên)")
+
+
+class ModuleItemIn(BaseModel):
+    kind: ModuleItemKind
+    title: str = Field(min_length=1, max_length=200)
+    body: str | None = Field(None, max_length=20000, description="Nội dung (text) hoặc đề bài (assignment)")
+    url: str | None = Field(None, max_length=2000, pattern=r"^https?://", description="Bắt buộc với link")
+    file: FileRef | None = Field(None, description="Bắt buộc với file; không bắt buộc với assignment (file đề)")
+    session_id: UUID | None = Field(None, description="Bắt buộc với session; buổi phải thuộc lớp")
+    due_at: datetime | None = None
+    points: float | None = Field(None, ge=0, le=1000)
+
+
+class ModuleItemPatch(BaseModel):
+    """Chỉ đổi các trường có gửi; gửi null để xóa (body, url, due_at, points)."""
+    title: str | None = Field(None, min_length=1, max_length=200)
+    body: str | None = Field(None, max_length=20000)
+    url: str | None = Field(None, max_length=2000, pattern=r"^https?://")
+    due_at: datetime | None = None
+    points: float | None = Field(None, ge=0, le=1000)
+    module_id: UUID | None = Field(None, description="Chuyển sang mục khác cùng lớp")
+    position: int | None = Field(None, ge=0)
+
+
+class SubmissionOut(BaseModel):
+    id: UUID
+    item_id: UUID
+    student_name: str
+    text: str | None
+    file_name: str | None
+    file_size: int | None
+    submitted_at: datetime
+    late: bool = Field(description="Nộp sau hạn")
+    grade: float | None
+    feedback: str | None
+    graded_at: datetime | None
+
+
+class ModuleItemOut(BaseModel):
+    id: UUID
+    module_id: UUID
+    position: int
+    kind: ModuleItemKind
+    title: str
+    body: str | None
+    url: str | None
+    file_name: str | None
+    file_size: int | None
+    session_id: UUID | None
+    session_title: str | None
+    session_scheduled_at: datetime | None
+    due_at: datetime | None
+    points: float | None
+    my_submission: SubmissionOut | None = Field(None, description="Học sinh: bài nộp của mình")
+    submission_count: int | None = Field(None, description="Giáo viên: số bài đã nộp")
+
+
+class ModuleOut(BaseModel):
+    id: UUID
+    title: str
+    position: int
+    items: list[ModuleItemOut]
+
+
+class UploadIn(BaseModel):
+    file_name: str = Field(min_length=1, max_length=200)
+    content_type: str = Field(max_length=200)
+    size: int = Field(gt=0, le=50 * 1024 * 1024, description="Byte, tối đa 50 MB")
+    purpose: Literal["material", "submission"]
+    item_id: UUID | None = Field(None, description="Bắt buộc khi purpose = submission")
+
+
+class UploadOut(BaseModel):
+    url: str = Field(description="PUT file lên URL này (hết hạn sau 15 phút) với đúng các header trong `headers`")
+    headers: dict[str, str]
+    key: str
+
+
+class FileUrlOut(BaseModel):
+    url: str
+    expires_at: datetime
+
+
+class SubmissionIn(BaseModel):
+    text: str | None = Field(None, max_length=20000)
+    file: FileRef | None = None
+
+
+class GradeIn(BaseModel):
+    grade: float | None = Field(None, ge=0, le=1000)
+    feedback: str | None = Field(None, max_length=5000)

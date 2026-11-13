@@ -3,7 +3,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, Computed, DateTime, ForeignKey, Index, Text, text
+from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Computed, DateTime, ForeignKey, Index, Text,
+                        UniqueConstraint, text)
 from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -120,3 +121,59 @@ class TranscriptChunkRow(Base):
     tsv: Mapped[str] = mapped_column(
         TSVECTOR, Computed("to_tsvector('simple', public.f_unaccent(text))", persisted=True),
     )
+
+
+class ModuleRow(Base):
+    """Mục học phần kiểu Canvas (S3): giáo viên đặt tên và sắp thứ tự."""
+    __tablename__ = "modules"
+    __table_args__ = (Index("ix_modules_class_id_position", "class_id", "position"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    class_id: Mapped[UUID] = mapped_column(ForeignKey("classes.id", ondelete="CASCADE"))
+    title: Mapped[str] = mapped_column(Text)
+    position: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    items: Mapped[list[ModuleItemRow]] = relationship(
+        order_by="ModuleItemRow.position", cascade="all, delete-orphan", passive_deletes=True)
+
+
+class ModuleItemRow(Base):
+    __tablename__ = "module_items"
+    __table_args__ = (CheckConstraint("kind IN ('text', 'file', 'link', 'session', 'assignment')",
+                                      name="ck_module_items_kind"),
+                      Index("ix_module_items_module_id_position", "module_id", "position"))
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    module_id: Mapped[UUID] = mapped_column(ForeignKey("modules.id", ondelete="CASCADE"))
+    position: Mapped[int]
+    kind: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text)
+    body: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str | None] = mapped_column(Text)
+    file_key: Mapped[str | None] = mapped_column(Text)
+    file_name: Mapped[str | None] = mapped_column(Text)
+    file_size: Mapped[int | None] = mapped_column(BigInteger)
+    session_id: Mapped[UUID | None] = mapped_column(ForeignKey("sessions.id", ondelete="SET NULL"))
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    points: Mapped[float | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    session: Mapped[SessionRow | None] = relationship()
+
+
+class SubmissionRow(Base):
+    """Bài nộp của học sinh cho một dòng bài tập; nộp lại thì ghi đè (mỗi học sinh một bài)."""
+    __tablename__ = "submissions"
+    __table_args__ = (UniqueConstraint("item_id", "student_sub", name="uq_submissions_item_student"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    item_id: Mapped[UUID] = mapped_column(ForeignKey("module_items.id", ondelete="CASCADE"))
+    student_sub: Mapped[str] = mapped_column(Text)
+    student_name: Mapped[str] = mapped_column(Text)
+    text: Mapped[str | None] = mapped_column(Text)
+    file_key: Mapped[str | None] = mapped_column(Text)
+    file_name: Mapped[str | None] = mapped_column(Text)
+    file_size: Mapped[int | None] = mapped_column(BigInteger)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    grade: Mapped[float | None]
+    feedback: Mapped[str | None] = mapped_column(Text)
+    graded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
