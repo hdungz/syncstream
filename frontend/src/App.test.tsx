@@ -34,6 +34,7 @@ vi.mock("./api/client", () => ({
     transcript: vi.fn(),
     playback: vi.fn(),
     broadcast: vi.fn(),
+    modules: vi.fn().mockResolvedValue([]),
   },
 }));
 vi.mock("./hooks/useChatRoom", () => ({

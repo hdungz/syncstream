@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from threading import RLock
 from time import monotonic
 from typing import Annotated, Any
+from urllib.parse import quote
 from uuid import UUID
 
 import boto3
@@ -227,6 +228,52 @@ class AwsGateway:
             inferenceConfig={"temperature": 0.1, "maxTokens": 1200},
         )
         return "".join(part.get("text", "") for part in result["output"]["message"]["content"])
+
+
+    # --- Bucket tài liệu (S3: Modules, bài nộp). Không phải bucket ghi hình (Kiến trúc 5.3). ---
+
+    def _materials(self) -> tuple[Any, str]:
+        with self._lock:
+            if "s3-materials" not in self._clients:
+                region = os.getenv("AWS_REGION_NAME", "ap-south-1")
+                # Endpoint theo region và SigV4 để URL ký sẵn dùng được ngay với bucket mới (không bị 307).
+                self._clients["s3-materials"] = boto3.client(
+                    "s3", region_name=region, endpoint_url=f"https://s3.{region}.amazonaws.com",
+                    config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"},
+                                  connect_timeout=5, read_timeout=10),
+                )
+            return self._clients["s3-materials"], os.environ["MATERIALS_BUCKET"]
+
+    def presign_upload(self, key: str, content_type: str, size: int, ttl: int = 900) -> str:
+        """URL PUT có ký cả Content-Type và Content-Length: S3 từ chối file khác kích thước đã khai."""
+        client, bucket = self._materials()
+        return client.generate_presigned_url(
+            "put_object", ExpiresIn=ttl,
+            Params={"Bucket": bucket, "Key": key, "ContentType": content_type, "ContentLength": size},
+        )
+
+    def presign_download(self, key: str, file_name: str, inline: bool, ttl: int = 900) -> str:
+        client, bucket = self._materials()
+        quoted = file_name.replace("\\", "_").replace('"', "_")
+        disposition = f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{quote(quoted)}"
+        return client.generate_presigned_url(
+            "get_object", ExpiresIn=ttl,
+            Params={"Bucket": bucket, "Key": key, "ResponseContentDisposition": disposition},
+        )
+
+    def material_size(self, key: str) -> int | None:
+        """Kích thước object, None nếu chưa có (chưa tải lên xong hoặc key sai)."""
+        client, bucket = self._materials()
+        try:
+            return client.head_object(Bucket=bucket, Key=key)["ContentLength"]
+        except client.exceptions.ClientError as exc:
+            if exc.response["Error"]["Code"] in ("404", "NoSuchKey", "NotFound"):
+                return None
+            raise
+
+    def delete_material(self, key: str) -> None:
+        client, bucket = self._materials()
+        client.delete_object(Bucket=bucket, Key=key)
 
 
 _gateway = AwsGateway()

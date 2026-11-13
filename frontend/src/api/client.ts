@@ -4,13 +4,17 @@ import { AppError } from "../lib/errors";
 
 export type Model<K extends keyof components["schemas"]> =
   components["schemas"][K];
-type Method = "get" | "post";
+type Method = "get" | "post" | "put" | "patch" | "delete";
 type JsonContent<T> = T extends { content: { "application/json": infer J } }
   ? J
   : never;
 type Body<T> = T extends { requestBody: infer B } ? JsonContent<B> : never;
 type Result<T> = T extends { responses: infer R }
-  ? JsonContent<R[Extract<keyof R, 200 | 201>]>
+  ? 200 extends keyof R
+    ? JsonContent<R[200]>
+    : 201 extends keyof R
+      ? JsonContent<R[201]>
+      : void
   : never;
 
 export const unauthorizedEvent = "syncstream:unauthorized";
@@ -94,6 +98,7 @@ export async function request<
       response.status,
     );
   }
+  if (response.status === 204) return undefined as Result<paths[P][M]>;
   return response.json() as Promise<Result<paths[P][M]>>;
 }
 
@@ -154,9 +159,105 @@ export const api = {
       body,
       signal,
     }),
+  modules: (classId: string, signal?: AbortSignal) =>
+    request("/api/classes/{class_id}/modules", "get", {
+      params: { class_id: classId },
+      signal,
+    }),
+  createModule: (classId: string, body: Model<"ModuleIn">) =>
+    request("/api/classes/{class_id}/modules", "post", {
+      params: { class_id: classId },
+      body,
+    }),
+  updateModule: (id: string, body: Model<"ModulePatch">) =>
+    request("/api/modules/{module_id}", "patch", {
+      params: { module_id: id },
+      body,
+    }),
+  deleteModule: (id: string) =>
+    request("/api/modules/{module_id}", "delete", {
+      params: { module_id: id },
+    }),
+  createItem: (moduleId: string, body: Model<"ModuleItemIn">) =>
+    request("/api/modules/{module_id}/items", "post", {
+      params: { module_id: moduleId },
+      body,
+    }),
+  updateItem: (id: string, body: Model<"ModuleItemPatch">) =>
+    request("/api/module-items/{item_id}", "patch", {
+      params: { item_id: id },
+      body,
+    }),
+  deleteItem: (id: string) =>
+    request("/api/module-items/{item_id}", "delete", {
+      params: { item_id: id },
+    }),
+  itemFile: (id: string) =>
+    request("/api/module-items/{item_id}/file", "get", {
+      params: { item_id: id },
+    }),
+  submit: (itemId: string, body: Model<"SubmissionIn">) =>
+    request("/api/module-items/{item_id}/submission", "put", {
+      params: { item_id: itemId },
+      body,
+    }),
+  submissions: (itemId: string, signal?: AbortSignal) =>
+    request("/api/module-items/{item_id}/submissions", "get", {
+      params: { item_id: itemId },
+      signal,
+    }),
+  grade: (submissionId: string, body: Model<"GradeIn">) =>
+    request("/api/submissions/{submission_id}", "patch", {
+      params: { submission_id: submissionId },
+      body,
+    }),
+  submissionFile: (submissionId: string) =>
+    request("/api/submissions/{submission_id}/file", "get", {
+      params: { submission_id: submissionId },
+    }),
   transcript: (id: string, signal?: AbortSignal) =>
     request("/api/sessions/{session_id}/transcript", "get", {
       params: { session_id: id },
       signal,
     }),
 };
+
+export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+export const UPLOAD_ACCEPT =
+  ".pdf,.ppt,.pptx,.doc,.docx,.xls,.xlsx,.zip,.ipynb,.csv,.txt,.md,.png,.jpg,.jpeg";
+
+/**
+ * Tải file lên bucket tài liệu: xin URL ký sẵn từ API rồi PUT thẳng lên S3 (không qua API).
+ * Trả FileRef để gắn vào nội dung hoặc bài nộp.
+ */
+export async function uploadFile(
+  classId: string,
+  file: File,
+  purpose: "material" | "submission",
+  itemId?: string,
+): Promise<Model<"FileRef">> {
+  if (file.size > MAX_UPLOAD_BYTES) throw new AppError("File quá 50 MB.", 422);
+  const target = await request("/api/classes/{class_id}/uploads", "post", {
+    params: { class_id: classId },
+    body: {
+      file_name: file.name,
+      content_type: file.type || "application/octet-stream",
+      size: file.size,
+      purpose,
+      ...(itemId ? { item_id: itemId } : {}),
+    },
+  });
+  if (!(import.meta.env.DEV && import.meta.env.VITE_MOCK === "1")) {
+    const response = await fetch(target.url, {
+      method: "PUT",
+      headers: target.headers,
+      body: file,
+    });
+    if (!response.ok)
+      throw new AppError(
+        "Tải file lên không thành công. Vui lòng thử lại.",
+        response.status,
+      );
+  }
+  return { key: target.key, name: file.name };
+}

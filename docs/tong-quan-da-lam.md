@@ -1,13 +1,15 @@
-# SyncStream: đã làm những gì (tới 06/11/2026)
+# SyncStream: đã làm những gì (tới 13/11/2026)
 
 Tài liệu này để Lead và nhóm đọc một lần là nắm được hệ thống đang có gì, nằm ở đâu, chạy thế nào và còn thiếu gì. Chi tiết yêu cầu xem SRS, chi tiết thiết kế xem tài liệu kiến trúc; ở đây chỉ kể lại những gì **đã thật sự làm**.
+
+> Mục 1–9 viết ngày 06/11 (hết giai đoạn 1). Những gì làm từ 09/11 tới 13/11 (giai đoạn 2 và sau MVP) ở **mục 10**.
 
 ## 1. Tóm tắt trong 5 dòng
 
 - **Giai đoạn 0 (kiểm chứng):** đã thử trước các điểm rủi ro: Transcribe tiếng Việt, LLM tóm tắt, quota, Redrive của Step Functions, đơn giá. S0.03 và S0.04 đạt trong lần phát thử 06/11.
 - **Giai đoạn 1 (phát trực tiếp):** đã có đủ code cho một buổi học từ đầu tới cuối: đăng ký, tạo lớp, tạo buổi, phát OBS, xem có token, chat, tự cập nhật trạng thái khi dừng phát, tách âm thanh từ bản ghi.
 - **Hạ tầng:** 5 stack AWS CDK (Python) trên tài khoản `505464394550`, region `ap-south-1` (Mumbai).
-- **Chưa có:** pipeline tự động (Transcribe → LLM → trang xem lại), xem lại bằng signed cookie, tìm kiếm có dữ liệu, Ask the Lecture. Đó là giai đoạn 2.
+- **Giai đoạn 2 và sau MVP (tới 13/11):** pipeline tự động, xem lại bằng signed cookie, tìm kiếm có LLM, trợ giảng AI, Modules kiểu Canvas đã chạy trên AWS (mục 10).
 - **Đã deploy và test trên AWS ngày 06/11:** 38/38 kiểm tra đạt (mục 6). Hạ tầng đã tạm dừng sau test.
 - **Code:** nhánh `s1-stage1`, PR [hdungz/syncstream#2](https://github.com/hdungz/syncstream/pull/2).
 
@@ -149,3 +151,45 @@ Buổi thử `70951e5c-…` vẫn nằm trong RDS, kèm bản ghi S3 và `derive
 | DLQ | Hàng đợi chứa sự kiện xử lý lỗi nhiều lần, để xem lại sau |
 | Step Functions, Redrive | Bộ điều phối các bước pipeline; Redrive là chạy tiếp từ bước bị lỗi |
 | CDK | Viết hạ tầng bằng code Python; `cdk diff` xem sẽ đổi gì, `cdk deploy` áp dụng |
+
+## 10. Cập nhật 09–13/11/2026
+
+### 10.1 Giai đoạn 2 (MVP)
+
+| Phần | Đã làm |
+|---|---|
+| Pipeline hậu kỳ | Step Functions: tách âm thanh (child state machine ffmpeg) → Transcribe `vi-VN` → LLM tóm tắt và chia chương → publish vào RDS; `status-sync` đồng bộ trạng thái execution; reconciler mỗi 10 phút |
+| Xem lại | CloudFront behavior `/ivs/*` đọc bucket ghi hình bằng OAC, cần signed cookie (RSA 2048, Path theo thư mục kênh). File wasm của IVS Player chuyển sang `/player/` vì `/ivs/*` giờ là bản ghi |
+| Trang xem lại | Video, mục lục chương, tóm tắt, bản ghi lời chạy theo video; bấm chương hay đoạn thì video nhảy tới đó và cuộn về trình phát |
+| Dọn tài nguyên (S2.09) | Reconciler xóa kênh IVS và phòng chat của buổi RECORDED một lần (cột `ivs_cleaned_at`); buổi đã kết thúc không còn khung chat |
+| Quan sát (S2.12) | Dashboard, alarm gửi SNS `syncstream-dev-alerts` (email chờ Lead xác nhận) |
+| CI/CD (S2.11) | GitHub Actions chạy test cho mọi PR; role `github-deploy` qua OIDC chỉ nhận nhánh `main` |
+| NAT | Đổi sang `t3.small` (x86) vì `t4g.small` hết capacity ở ap-south-1a ngày 13/11 |
+
+Đo trong buổi phát thật D1 (13/11, 1 giáo viên, 3 học sinh):
+- NFR-02: khoảng 120 giây từ lúc dừng phát tới lúc xem lại được (phần lớn là 60 giây IVS chờ giáo viên phát lại).
+- NFR-03: 7 phút 05 giây xử lý cho buổi 51 phút.
+- Sự kiện trùng không làm sai trạng thái; polling khoảng 3 giây.
+
+### 10.2 Sau MVP (13/11)
+
+| Việc | PR | Tóm tắt |
+|---|---|---|
+| LLM đổi sang Bedrock | #24 | Claude Haiku 4.5 qua inference profile global cho tóm tắt; Nova 2 Lite dự phòng |
+| Sửa xếp hạng tìm kiếm | #25 | Đoạn trích tô đúng từ có dấu (cấu hình `vi_unaccent`); nguyên cụm từ xếp trước |
+| Tìm kiếm có LLM (FR-13) | #26 | Full-text lọc 12 đoạn ứng viên, Haiku chọn tối đa 5 khoảng thời gian và giải thích; LLM lỗi thì vẫn có đoạn khớp chữ |
+| Trợ giảng AI (FR-15) | #27 | Cột phải trang xem lại; gửi vị trí đang xem, 4 lượt hỏi đáp trước và khung hình video chụp ở trình duyệt; trả lời có dẫn nguồn theo mốc thời gian |
+| Modules kiểu Canvas (FR-17) | #28 | Mục học phần; trang chữ, file, đường dẫn, buổi học, bài tập; học sinh nộp chữ hoặc file, giáo viên chấm và nhận xét; bucket tài liệu riêng, URL ký sẵn 15 phút, ≤ 50 MB |
+
+Hạ tầng thêm:
+- Task API được `bedrock:InvokeModel` cho đúng model đã cấu hình.
+- Bucket `syncstream-materials-{account}` (stack App, RETAIN, CORS chỉ PUT từ CloudFront); task API chỉ đụng `materials/*` và `submissions/*`.
+
+### 10.3 Còn lại
+
+- Playlist xem lại nối các mảnh (SRS 5.5): hiện chỉ phát mảnh đầu khi giáo viên rớt mạng quá 60 giây.
+- Thực nghiệm E1–E3 và bằng chứng NFR-07 (autoscaling).
+- Ảnh chụp NFR-01; thử hai alarm S2.12 sau khi xác nhận email SNS.
+- Modules: ẩn/hiện mục, kéo thả, thay file của nội dung, dọn file tải lên không gắn vào đâu.
+- Web: "Quên mật khẩu" và đổi mật khẩu lần đầu.
+- Claude Doc (bản gốc của SRS và Kiến trúc) cần đồng bộ với các bản md trong `docs/` đã sửa ngày 13/11.

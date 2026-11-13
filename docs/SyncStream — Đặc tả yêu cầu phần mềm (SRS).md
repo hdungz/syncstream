@@ -49,7 +49,7 @@ SyncStream có ba phần: phát trực tiếp có chat, pipeline hậu kỳ tự
 
 ## 3. Yêu cầu chức năng
 
-SyncStream v1.1 có **16 yêu cầu chức năng: 14 Must, 1 Should, 1 Could**. 14 yêu cầu Must tạo thành MVP. Should chỉ làm khi MVP đã ổn định; Could là điểm cộng nếu còn thời gian.
+SyncStream v1.1 có **17 yêu cầu chức năng: 14 Must, 2 Should, 1 Could**. 14 yêu cầu Must tạo thành MVP. Should chỉ làm khi MVP đã ổn định; Could là điểm cộng nếu còn thời gian. FR-13 đổi và FR-17 thêm ngày 13/11 (CHANGELOG 27–30).
 
 | Mã | Nhóm | Yêu cầu | Ưu tiên |
 | --- | --- | --- | --- |
@@ -65,14 +65,22 @@ SyncStream v1.1 có **16 yêu cầu chức năng: 14 Must, 1 Should, 1 Could**. 
 | FR-10 | Xem lại | Bản ghi lời tiếng Việt có mốc thời gian do Amazon Transcribe tạo | Must |
 | FR-11 | Xem lại | LLM tạo tóm tắt và danh sách chương; mốc thời gian của chương lấy từ đoạn bản ghi lời mà LLM chọn | Must |
 | FR-12 | Xem lại | Bấm một đoạn bản ghi lời hoặc một chương thì video nhảy tới đúng vị trí | Must |
-| FR-13 | Tìm kiếm | Tìm từ khóa trong bản ghi lời các buổi của lớp bằng full-text PostgreSQL; kết quả trả về buổi, đoạn văn và mốc thời gian | Must |
+| FR-13 | Tìm kiếm | Tìm từ khóa trong bản ghi lời các buổi của lớp: full-text PostgreSQL lọc các đoạn ứng viên, LLM chọn tối đa 5 khoảng thời gian thật sự nói về từ khóa và viết 1–2 câu giải thích; kết quả trả về buổi, khoảng thời gian và lời giải thích, kèm danh sách đoạn khớp chữ để dự phòng | Must |
 | FR-14 | Vận hành | Pipeline hậu kỳ tự chạy khi ghi hình kết thúc, có retry, đối soát định kỳ và chạy tiếp từ bước lỗi bằng Step Functions Redrive; giao diện hiển thị trạng thái bằng polling | Must |
-| FR-15 | Hỏi đáp | **Ask the Lecture:** học sinh hỏi về nội dung một buổi; hệ thống tìm các đoạn bản ghi lời liên quan bằng full-text, LLM trả lời chỉ dựa trên các đoạn đó và dẫn nguồn bằng mốc thời gian; không tìm thấy bằng chứng thì trả lời là không có trong bài giảng | Should |
+| FR-15 | Hỏi đáp | **Ask the Lecture:** trợ giảng AI ở cột phải trang xem lại; học sinh hỏi về nội dung một buổi, hệ thống gửi LLM các đoạn quanh vị trí đang xem, các đoạn full-text liên quan và (nếu có) khung hình video đang xem; LLM trả lời chỉ dựa trên các đoạn đó và dẫn nguồn bằng mốc thời gian; không tìm thấy bằng chứng thì trả lời là không có trong bài giảng | Should |
 | FR-16 | Trực tiếp | Giáo viên phát từ trình duyệt (camera, micro, chia sẻ màn hình) bằng IVS Web Broadcast SDK | Could |
+| FR-17 | Học phần | **Modules kiểu Canvas:** giáo viên tổ chức lớp thành các mục; mỗi mục có trang chữ, file tài liệu, đường dẫn, buổi học và bài tập. Bài tập có đề, hạn nộp, điểm tối đa; học sinh nộp chữ hoặc file, giáo viên chấm điểm và nhận xét. Lớp chưa có mục thì trang chủ lớp nhóm buổi học theo tuần | Should |
+
+Quy tắc cho FR-13 (tìm kiếm có LLM):
+
+- Full-text PostgreSQL lấy 12 đoạn khớp tốt nhất trong lớp (chỉ cần khớp một từ; đoạn chứa nguyên cụm hoặc các từ liền nhau xếp trước), kèm đoạn liền trước và liền sau; không dùng vector database.
+- LLM chỉ được trỏ tới mã buổi và mã đoạn đã gửi; API bỏ khoảng trỏ sai và lấy `start_s`, `end_s` từ RDS.
+- LLM lỗi hoặc quá 20 giây: vẫn trả danh sách đoạn khớp chữ (`ai_status = unavailable`). Kết quả giữ 10 phút trong bộ nhớ API theo lớp, câu tìm và danh sách đoạn ứng viên.
 
 Quy tắc cho FR-15:
 
-- Truy xuất bằng full-text PostgreSQL trong phạm vi một buổi; không dùng vector database, embedding hay reranker.
+- Truy xuất bằng full-text PostgreSQL trong phạm vi một buổi, cộng các đoạn quanh vị trí đang xem; không dùng vector database, embedding hay reranker.
+- Khung hình video do trình duyệt chụp lúc gửi câu hỏi (JPEG ≤ 1024 px, ≤ 1,5 MB), chỉ gửi LLM để đọc bảng, slide, công thức; không lưu lại, không ghi log.
 - LLM không tự tạo mốc thời gian. LLM chỉ được trích các mã đoạn đã gửi kèm; backend kiểm tra mã đoạn và lấy mốc thời gian từ dữ liệu của đoạn.
 - Không có đoạn nào vượt ngưỡng liên quan thì backend trả lời "không tìm thấy trong bài giảng" mà không gọi LLM; LLM trả lời thiếu dẫn nguồn hợp lệ cũng bị coi là không tìm thấy.
 
@@ -128,16 +136,17 @@ Luồng quan trọng nhất là từ lúc giáo viên dừng phát tới lúc c�
 
 1. Học sinh mở buổi đã qua. API kiểm tra ghi danh rồi đặt signed cookie của CloudFront cho đúng thư mục bản ghi của buổi, với thuộc tính `Path=/ivs/v1/{account_id}/{channel_id}/` để mở nhiều buổi ở nhiều tab không ghi đè cookie của nhau. Web và HLS cùng một domain CloudFront nên trình phát tự gửi cookie.
 2. Trang xem lại hiển thị video, tóm tắt, mục lục chương và bản ghi lời chạy theo video. Bấm chương hoặc đoạn nào thì video nhảy tới đó.
-3. Học sinh tìm từ khóa trong phạm vi lớp; kết quả trả về buổi, đoạn văn và mốc thời gian, bấm vào thì mở đúng chỗ trong video.
+3. Học sinh tìm từ khóa trong phạm vi lớp; kết quả là các khoảng thời gian do LLM chọn (buổi, từ phút nào đến phút nào, bài giảng nói gì về từ khóa), bên dưới là các đoạn khớp chữ; bấm vào thì mở đúng chỗ trong video.
 4. Trong lúc buổi đang xử lý, trang hỏi trạng thái mỗi 3 giây và tự hiện nội dung khi READY.
 
 ### 5.4 Ask the Lecture (FR-15, Should)
 
-1. Học sinh nhập câu hỏi trên trang xem lại của một buổi đã READY.
-2. API bỏ từ dừng, tìm tối đa 5 đoạn bản ghi lời liên quan nhất của buổi bằng full-text và xếp hạng theo `ts_rank_cd`.
-3. Không có đoạn nào vượt ngưỡng: trả lời "không tìm thấy trong bài giảng", không gọi LLM.
-4. Có đoạn phù hợp: API gọi Lambda hỏi đáp, gửi câu hỏi và các đoạn kèm mã đoạn. LLM trả lời và trích mã đoạn, hoặc báo không đủ thông tin.
-5. API kiểm tra mã đoạn có nằm trong các đoạn đã gửi, gắn mốc thời gian từ RDS rồi trả về; bấm dẫn nguồn thì video nhảy tới đoạn đó.
+1. Trang xem lại chia hai cột: video, mục lục chương, tóm tắt, bản ghi lời bên trái; trợ giảng AI cố định bên phải (màn hình hẹp: dưới video). Trợ giảng hiện vị trí đang xem.
+2. Học sinh nhập câu hỏi. Web gửi kèm vị trí đang xem (`position_s`), tối đa 4 lượt hỏi đáp trước và, nếu bật "Gửi kèm khung hình đang xem", ảnh khung hình chụp từ trình phát.
+3. API bỏ từ dừng (so trên chữ có dấu), tìm tối đa 5 đoạn liên quan của buổi bằng full-text (`ts_rank_cd`) kèm đoạn liền sau; câu hỏi nối tiếp tìm thêm bằng câu hỏi trước. Lấy thêm các đoạn từ 90 giây trước tới 20 giây sau vị trí đang xem.
+4. Không có đoạn nào (và không có vị trí đang xem): trả lời "không tìm thấy trong bài giảng", không gọi LLM.
+5. Có đoạn: API gọi LLM trên Bedrock trực tiếp (không qua Lambda), gửi tóm tắt, mục lục, các đoạn kèm mã đoạn, lịch sử và ảnh. LLM trả lời và trích mã đoạn, hoặc báo không đủ thông tin.
+6. API kiểm tra mã đoạn có nằm trong các đoạn đã gửi, gắn mốc thời gian từ RDS rồi trả về; bấm dẫn nguồn thì video nhảy tới đoạn đó. LLM lỗi: API trả 503, web cho hỏi lại.
 
 ### 5.5 Lỗi ghi hình và giới hạn đã biết
 
@@ -145,6 +154,14 @@ Luồng quan trọng nhất là từ lúc giáo viên dừng phát tới lúc c�
 - Giáo viên mất kết nối lâu hơn cửa sổ kết nối lại (60 giây): IVS ghi thêm một mảnh mới. Buổi không kết thúc; mọi mảnh được lưu trong `session_recordings`, pipeline nối chúng thành một bản xem lại (playlist HLS có đánh dấu chỗ nối). Giáo viên quên bấm kết thúc: reconciler tự kết thúc buổi sau 30 phút không có luồng.
 
   OBS phải phát 720p, 30 fps, CBR khoảng 2.500 kbps: kênh loại BASIC giới hạn 3,5 Mbps, vượt mức này IVS ngắt luồng sau khoảng 1 giây (phát thử 7/11 với 1080p60 6 Mbps bị ngắt liên tục).
+
+### 5.6 Học phần và bài tập (FR-17, Should)
+
+1. Giáo viên thêm mục (ví dụ "Thông tin chung", "Tuần 1"), đổi tên, đổi thứ tự, xóa. Mỗi mục chứa các dòng: trang chữ, file, đường dẫn, buổi học của lớp, bài tập; dòng đổi thứ tự hoặc chuyển sang mục khác được.
+2. Tải file: web xin API một URL PUT ký sẵn 15 phút (ký cả Content-Type và Content-Length) rồi tải thẳng lên bucket tài liệu; API kiểm key thuộc đúng lớp và đã tải lên xong rồi mới lưu. Giới hạn 50 MB; chỉ PDF, Word, PowerPoint, Excel, ZIP, IPYNB, CSV, TXT, MD, PNG, JPG.
+3. Học sinh mở bài tập, nộp chữ hoặc file (một bài mỗi học sinh; nộp lại thì thay bài cũ và xóa điểm cũ). Nộp sau hạn được đánh dấu nộp muộn.
+4. Giáo viên xem danh sách bài nộp, tải file, chấm điểm (không vượt điểm tối đa) và nhận xét; học sinh thấy điểm, nhận xét ở trang bài tập và trạng thái ở trang chủ lớp.
+5. Tải file về: API cấp URL GET ký sẵn 15 phút. Học sinh chỉ tải được file bài nộp của chính mình. Xóa mục, dòng hoặc nộp lại thì xóa file cũ trên S3.
 
 ## 6. Hợp đồng dữ liệu và giao tiếp
 
@@ -204,6 +221,13 @@ derived/{session_id}/
 test-recordings/{n}/…  ← chỉ ở môi trường test: bản ghi có sẵn cho thực nghiệm E1
 ```
 
+Bucket tài liệu riêng (FR-17), riêng tư, SSE-S3, chỉ HTTPS, CORS chỉ cho PUT từ domain CloudFront:
+
+```
+materials/{class_id}/{uuid}/{tên file bỏ dấu}                                 ← tài liệu, file đề bài
+submissions/{class_id}/{item_id}/{user_sub}/{uuid}/{tên file bỏ dấu}          ← bài nộp
+```
+
 Mỗi bước ghi đè đúng file của mình dưới `derived/{session_id}/`, nên chạy lại một bước cho cùng kết quả và không chạm bản ghi gốc. Toàn bộ `derived/` tạo lại được từ bản ghi gốc. Đường dẫn bản ghi gốc phải xác nhận lại bằng một lần ghi thử (mục 9).
 
 ### 6.5 Bản ghi lời và nội dung AI
@@ -234,11 +258,22 @@ LLM nhận danh sách đoạn dạng `[no] text` và trả `summary.json`:
 
 Lambda `SUMMARIZE` kiểm tra trước khi lưu: có tóm tắt, 3–12 chương, `start_chunk` là mã đoạn có thật, tăng dần và chương đầu bắt đầu từ đoạn 0. Sai cấu trúc thì gọi lại model, tính vào lượt thử của bước. Lambda `PUBLISH` đổi `start_chunk` thành `start_s` của đoạn tương ứng.
 
-Ask the Lecture (FR-15): API gửi tối đa 5 đoạn `[no] text`; LLM trả `{"answer": "…", "cited_chunks": [12, 13]}` hoặc `{"answer": null, "cited_chunks": []}`. API trả cho client:
+Ask the Lecture (FR-15): client gửi `{"question": "…", "position_s": 750.0, "history": [{"question": "…", "answer": "…"}], "frame": {"format": "jpeg", "data": "<base64>"}}` (ba trường sau không bắt buộc). API gửi LLM các đoạn dạng `[no mm:ss] text`; LLM trả `{"answer": "…", "cited_chunks": [12, 13]}` hoặc `{"answer": null, "cited_chunks": []}`. API trả cho client:
 
 ```json
 { "grounded": true, "answer": "…", "citations": [ { "chunk_no": 12, "start_s": 358.0 } ] }
 ```
+
+Tìm kiếm (FR-13): API gửi LLM các đoạn dạng `[B1#12 07:30] text` (B1 là mã buổi trong lần gọi); LLM trả `{"moments": [{"session": "B1", "from": 12, "to": 14, "title": "…", "explanation": "…"}]}`. API trả cho client:
+
+```json
+{ "q": "cường độ điện trường", "ai_status": "ok",
+  "moments": [ { "session_id": "…", "session_title": "…", "start_s": 360.0, "end_s": 450.0,
+                 "title": "Công thức cường độ điện trường", "explanation": "…", "chunk_nos": [12, 13, 14] } ],
+  "hits": [ { "session_id": "…", "session_title": "…", "chunk_no": 12, "start_s": 360.0, "snippet": "… <b>cường</b> <b>độ</b> …", "rank": 0.4 } ] }
+```
+
+LLM của cả tóm tắt, tìm kiếm và hỏi đáp là Claude Haiku 4.5 trên Bedrock qua inference profile `global.anthropic.claude-haiku-4-5-20251001-v1:0` (đổi bằng biến `LLM_MODEL`).
 
 ### 6.6 Danh sách API
 
@@ -258,8 +293,18 @@ Mọi API có tiền tố `/api`, đi qua HTTPS và cần token Cognito.
 | GET | `/sessions/{id}` | Thành viên lớp | Thông tin buổi, ba trạng thái, tóm tắt, chương |
 | GET | `/sessions/{id}/status` | Thành viên lớp | Ba trạng thái và `updated_at`; dùng cho polling mỗi 3 giây |
 | GET | `/sessions/{id}/transcript` | Thành viên lớp | Các đoạn bản ghi lời có mốc thời gian |
-| GET | `/classes/{id}/search?q=` | Thành viên lớp | Tìm từ khóa trong bản ghi lời các buổi của lớp |
-| POST | `/sessions/{id}/ask` | Thành viên lớp | Ask the Lecture (FR-15) |
+| GET | `/classes/{id}/search?q=` | Thành viên lớp | Tìm trong bản ghi lời các buổi của lớp: khoảng thời gian do LLM chọn và đoạn khớp chữ (FR-13) |
+| POST | `/sessions/{id}/ask` | Thành viên lớp | Ask the Lecture có vị trí đang xem, lịch sử và khung hình (FR-15); 422 nếu ảnh sai, 503 nếu LLM lỗi |
+| GET, POST | `/classes/{id}/modules` | Thành viên lớp; tạo: giáo viên | Các mục và nội dung của lớp; tạo mục (FR-17) |
+| PATCH, DELETE | `/modules/{id}` | Giáo viên của lớp | Đổi tên, đổi vị trí, xóa mục cùng nội dung |
+| POST | `/modules/{id}/items` | Giáo viên của lớp | Thêm trang chữ, file, đường dẫn, buổi học hoặc bài tập |
+| PATCH, DELETE | `/module-items/{id}` | Giáo viên của lớp | Sửa, đổi vị trí, chuyển mục, xóa nội dung |
+| GET | `/module-items/{id}/file` | Thành viên lớp | URL tải file của nội dung (15 phút) |
+| POST | `/classes/{id}/uploads` | Giáo viên (tài liệu), học sinh (bài nộp) | URL PUT ký sẵn để tải file lên bucket tài liệu |
+| PUT | `/module-items/{id}/submission` | Học sinh của lớp | Nộp hoặc nộp lại bài |
+| GET | `/module-items/{id}/submissions` | Giáo viên của lớp | Danh sách bài nộp |
+| PATCH | `/submissions/{id}` | Giáo viên của lớp | Chấm điểm, nhận xét |
+| GET | `/submissions/{id}/file` | Giáo viên hoặc chính học sinh | URL tải file bài nộp (15 phút) |
 
 Không có API quản trị: Redrive và gán nhóm giáo viên làm trên AWS Console. Chat đi thẳng giữa trình duyệt và IVS Chat, không qua API.
 
@@ -351,3 +396,8 @@ Bảng này áp dụng cho cả SRS và tài liệu kiến trúc.
 | 24 | Buổi học chỉ kết thúc khi giáo viên bấm (POST /sessions/{id}/end); Stream End chỉ đánh dấu mất tín hiệu; một buổi nhiều mảnh ghi hình (bảng session\_recordings), bỏ extra\_recording\_count (7/11) | Phát thử 7/11: OBS rớt mạng làm buổi tự ENDED, phát lại không vào được buổi | Mục 2.3, 5.1, 5.5, 6.1, 6.2, 6.6; reconciler thêm việc tự kết thúc buổi sau 30 phút không có luồng; pipeline nối các mảnh |
 | 25 | Chạy lại bằng execution mới tên ss-{session\_id}-r{n} khi Redrive không dùng được | Redrive chỉ trong 14 ngày và dùng định nghĩa state machine cũ; tên execution bị khóa 90 ngày | Mục 6.3 |
 | 26 | Signed cookie đặt Path theo thư mục kênh; E1 không tạo kênh IVS thật; OBS bắt buộc 720p30, CBR khoảng 2.500 kbps | Mở nhiều tab không đè cookie; CreateChannel giới hạn 5 lần/giây, không tăng được; kênh BASIC ngắt luồng trên 3,5 Mbps | Mục 5.3, 5.5, 8.1 |
+| 27 | FR-13: full-text lọc ứng viên, LLM chọn tối đa 5 khoảng thời gian và giải thích; đoạn trích tô đúng từ có dấu (cấu hình full-text `vi_unaccent`, migration 0004) (13/11) | Kết quả full-text chỉ cho biết chỗ có chữ, không cho biết bài giảng nói gì; ts_rank xếp đoạn có từ rải rác trên đoạn có nguyên cụm | Mục 3, 5.3, 6.5, 6.6; task API được gọi Bedrock |
+| 28 | FR-15 làm thật: trợ giảng ở cột phải trang xem lại, gửi kèm vị trí đang xem, 4 lượt hỏi đáp trước và khung hình video; API gọi Bedrock trực tiếp, không qua Lambda `ask` (13/11) | Học sinh hỏi "đoạn này", "công thức trên bảng" là hỏi về chỗ đang xem; bản ghi lời không có nội dung viết trên bảng | Mục 3, 5.4, 6.5; kiến trúc mục 2, 5.1, 5.3 |
+| 29 | LLM đổi sang Claude Haiku 4.5 trên Bedrock (inference profile global); Nova 2 Lite dự phòng (13/11) | Bedrock được gỡ quota 13/11; Haiku tốt hơn cho tiếng Việt và đọc được ảnh | Mục 6.5; kiến trúc quyết định 5 |
+| 30 | Thêm FR-17 Modules kiểu Canvas: mục, nội dung, bài tập, nộp, chấm; bucket tài liệu riêng; migration 0005 (bảng `modules`, `module_items`, `submissions`) (13/11) | Lớp cần nơi để tài liệu, đường dẫn và bài tập cạnh buổi học | Mục 3, 5.6, 6.4, 6.6; kiến trúc mục 5.3, 5.4 |
+| 31 | Reconciler dọn kênh IVS và phòng chat của buổi RECORDED một lần (cột `ivs_cleaned_at`, migration 0003); `end_session` không xóa kênh; trang buổi đã kết thúc không có chat (13/11) | Xóa kênh ngay khi kết thúc làm mất mảnh ghi hình đến muộn; kênh cũ tồn lại tốn quota | Kiến trúc mục 5.5, 7.2 |

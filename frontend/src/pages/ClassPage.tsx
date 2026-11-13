@@ -25,6 +25,7 @@ import { CalendarView } from "../components/CalendarView";
 import { Icon } from "../components/Icon";
 import type { IconName } from "../components/Icon";
 import { Trail } from "../components/Trail";
+import { ModuleBoard } from "../components/Modules";
 
 type ClassContext = {
   classroom: Model<"ClassOut">;
@@ -33,7 +34,7 @@ type ClassContext = {
   openCreate: () => void;
 };
 
-function useClass() {
+export function useClass() {
   return useOutletContext<ClassContext>();
 }
 
@@ -259,22 +260,27 @@ function LatestRecording({ session }: { session: ClassSession }) {
   );
 }
 
-/** Trang chủ của lớp: buổi đang phát, bản ghi mới nhất và các buổi học nhóm theo tuần (kiểu học phần). */
+/**
+ * Trang chủ của lớp: buổi đang phát, bản ghi mới nhất và học phần. Lớp đã có mục (Modules kiểu Canvas) thì hiện
+ * các mục do giáo viên sắp; chưa có thì nhóm buổi học theo tuần. Giáo viên luôn thấy khu Modules để thêm mục.
+ */
 export function ClassHome() {
-  const { sessions } = useClass();
-  if (sessions.length === 0) return <NoSessions />;
+  const { classroom, sessions, teacher } = useClass();
+  const load = useCallback(
+    (signal: AbortSignal) => api.modules(classroom.id, signal),
+    [classroom.id],
+  );
+  const modules = useResource(load);
   const live = sessions.find((s) => s.status.session_status === "LIVE");
   const latestReady = [...sessions]
     .filter((s) => s.status.processing_status === "READY")
     .sort((a, b) => b.scheduled_at.localeCompare(a.scheduled_at))[0];
-  const weeks = new Map<string, ClassSession[]>();
-  for (const s of [...sessions].sort((a, b) =>
-    a.scheduled_at.localeCompare(b.scheduled_at),
-  )) {
-    const key = weekStart(s.scheduled_at);
-    weeks.set(key, [...(weeks.get(key) ?? []), s]);
-  }
-  const thisWeek = weekStart(new Date());
+  const hasModules = (modules.data?.length ?? 0) > 0;
+  const weekly = sessions.length ? (
+    <WeeklySessions sessions={sessions} />
+  ) : (
+    <NoSessions />
+  );
   return (
     <div className="class-home">
       {live && (
@@ -290,52 +296,89 @@ export function ClassHome() {
         </section>
       )}
       {latestReady && <LatestRecording session={latestReady} />}
-      <section aria-labelledby="modules-heading">
-        <h2 id="modules-heading" className="section-title">
-          Học phần theo tuần
-        </h2>
-        <div className="modules">
-          {[...weeks.entries()].map(([start, items], index) => (
-            <details
-              key={start}
-              className={`module${start === thisWeek ? " current" : ""}`}
-              open={start >= thisWeek || index === weeks.size - 1}
-            >
-              <summary>
-                <span className="module-title">
-                  Tuần {weekLabel(start)}
-                  {start === thisWeek && (
-                    <span className="badge scheduled">Tuần này</span>
-                  )}
-                </span>
-                <span className="small muted">{items.length} buổi học</span>
-              </summary>
-              <ul>
-                {items.map((s) => {
-                  const kind = itemKind(s);
-                  return (
-                    <li key={s.id} className="module-item">
-                      <span className={`module-icon ${kind.cls}`}>
-                        <Icon name={kind.icon} size={18} />
-                      </span>
-                      <div>
-                        <Link to={`/sessions/${s.id}`}>{s.title}</Link>
-                        <span className="small muted">
-                          {relativeDay(s.scheduled_at)} lúc{" "}
-                          {hourMinute(s.scheduled_at)}
-                          {kind.note && <>. {kind.note}</>}
-                        </span>
-                      </div>
-                      <StatusBadge status={s.status} />
-                    </li>
-                  );
-                })}
-              </ul>
-            </details>
-          ))}
-        </div>
-      </section>
+      <ErrorNotice message={modules.error} retry={modules.retry} />
+      {modules.loading && <Loading>Đang tải học phần…</Loading>}
+      {modules.data &&
+        (hasModules || teacher ? (
+          <ModuleBoard
+            classId={classroom.id}
+            teacher={teacher}
+            sessions={sessions}
+            modules={modules.data}
+            empty={
+              <>
+                <p className="small muted modules-hint">
+                  Lớp chưa có mục nào. Thêm mục để tự sắp tài liệu, buổi học và
+                  bài tập; trong lúc chưa có, học sinh thấy các buổi học nhóm
+                  theo tuần như dưới đây.
+                </p>
+                {weekly}
+              </>
+            }
+          />
+        ) : (
+          weekly
+        ))}
     </div>
+  );
+}
+
+/** Học phần tự động khi lớp chưa có mục: các buổi học nhóm theo tuần. */
+function WeeklySessions({ sessions }: { sessions: ClassSession[] }) {
+  const weeks = new Map<string, ClassSession[]>();
+  for (const s of [...sessions].sort((a, b) =>
+    a.scheduled_at.localeCompare(b.scheduled_at),
+  )) {
+    const key = weekStart(s.scheduled_at);
+    weeks.set(key, [...(weeks.get(key) ?? []), s]);
+  }
+  const thisWeek = weekStart(new Date());
+  return (
+    <section aria-labelledby="weeks-heading">
+      <h2 id="weeks-heading" className="section-title">
+        Học phần theo tuần
+      </h2>
+      <div className="modules">
+        {[...weeks.entries()].map(([start, items], index) => (
+          <details
+            key={start}
+            className={`module${start === thisWeek ? " current" : ""}`}
+            open={start >= thisWeek || index === weeks.size - 1}
+          >
+            <summary>
+              <span className="module-title">
+                Tuần {weekLabel(start)}
+                {start === thisWeek && (
+                  <span className="badge scheduled">Tuần này</span>
+                )}
+              </span>
+              <span className="small muted">{items.length} buổi học</span>
+            </summary>
+            <ul>
+              {items.map((s) => {
+                const kind = itemKind(s);
+                return (
+                  <li key={s.id} className="module-item">
+                    <span className={`module-icon ${kind.cls}`}>
+                      <Icon name={kind.icon} size={18} />
+                    </span>
+                    <div>
+                      <Link to={`/sessions/${s.id}`}>{s.title}</Link>
+                      <span className="small muted">
+                        {relativeDay(s.scheduled_at)} lúc{" "}
+                        {hourMinute(s.scheduled_at)}
+                        {kind.note && <>. {kind.note}</>}
+                      </span>
+                    </div>
+                    <StatusBadge status={s.status} />
+                  </li>
+                );
+              })}
+            </ul>
+          </details>
+        ))}
+      </div>
+    </section>
   );
 }
 

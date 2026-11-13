@@ -31,6 +31,7 @@ def no_real_aws(monkeypatch):
 class FakeAws:
     def __init__(self):
         self.calls = []
+        self.objects: dict[str, int] = {}
         self.fail_room = False
         self.private_key = ec.generate_private_key(ec.SECP384R1())
         self.cloudfront_private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -87,6 +88,22 @@ class FakeAws:
     def sign_cloudfront_cookies(self, resource_url, ttl):
         self.calls.append(("sign_cloudfront_cookies", resource_url, ttl))
         return self.signer.sign_cloudfront_cookies(resource_url, ttl)
+
+    # Bucket tài liệu giả: `objects` là các key đã "tải lên" (test tự thêm) và kích thước.
+    def presign_upload(self, key, content_type, size, ttl=900):
+        self.calls.append(("presign_upload", key, content_type, size))
+        return f"https://materials.example.test/{key}?put"
+
+    def presign_download(self, key, file_name, inline, ttl=900):
+        self.calls.append(("presign_download", key, file_name, inline))
+        return f"https://materials.example.test/{key}?get"
+
+    def material_size(self, key):
+        return self.objects.get(key)
+
+    def delete_material(self, key):
+        self.calls.append(("delete_material", key))
+        self.objects.pop(key, None)
 
     def display_name(self, username):
         self.calls.append(("display_name", username))

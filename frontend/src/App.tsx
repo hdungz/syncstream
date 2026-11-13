@@ -1,4 +1,5 @@
 import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { AssignmentPage } from "./pages/AssignmentPage";
 import { AuthProvider } from "./auth/AuthProvider";
 import { ProtectedLayout } from "./components/Layout";
 import { ConfirmPage, LoginPage, SignupPage } from "./pages/AuthPages";
@@ -30,6 +31,7 @@ export function App() {
               <Route path="sessions" element={<ClassSessions />} />
               <Route path="calendar" element={<ClassCalendar />} />
               <Route path="search" element={<ClassSearch />} />
+              <Route path="assignments/:itemId" element={<AssignmentPage />} />
             </Route>
             <Route path="/sessions/:id" element={<SessionPage />} />
           </Route>

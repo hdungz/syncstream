@@ -231,6 +231,32 @@ class AppStack(cdk.Stack):
         )
         api_container.add_environment("CLOUDFRONT_DOMAIN", self.distribution.distribution_domain_name)
 
+        # --- Bucket tài liệu (S3: Modules, bài nộp) ---
+        # Riêng với bucket ghi hình (Kiến trúc 5.3: API không đọc bucket ghi hình). Trình duyệt PUT/GET thẳng bằng URL
+        # ký sẵn 15 phút do API cấp, nên cần CORS cho domain CloudFront; đặt ở stack App vì CloudFront nằm ở đây.
+        # RETAIN: tài liệu và bài nộp là dữ liệu người dùng, không mất theo stack.
+        self.materials = s3.Bucket(
+            self, "Materials",
+            bucket_name=f"syncstream-materials-{self.account}" if is_dev
+            else f"syncstream-materials-{CONFIG.stage}-{self.account}",
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            enforce_ssl=True,
+            object_ownership=s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+            removal_policy=cdk.RemovalPolicy.RETAIN,
+            cors=[s3.CorsRule(
+                allowed_methods=[s3.HttpMethods.PUT],
+                allowed_origins=[f"https://{self.distribution.distribution_domain_name}"],
+                allowed_headers=["Content-Type"],
+                max_age=3000,
+            )],
+        )
+        api_container.add_environment("MATERIALS_BUCKET", self.materials.bucket_name)
+        # Ký URL PUT/GET (quyền của URL là quyền của task) và xóa file khi xóa nội dung; HeadObject dùng s3:GetObject.
+        task.task_role.add_to_principal_policy(iam.PolicyStatement(
+            actions=["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+            resources=[self.materials.arn_for_objects("materials/*"), self.materials.arn_for_objects("submissions/*")]))
+
         # Chỉ deploy web khi đã build (`npm run build` trong frontend/); chưa build thì bỏ qua.
         web_dist = pathlib.Path(__file__).resolve().parents[2] / "frontend" / "dist"
         if (web_dist / "index.html").exists():

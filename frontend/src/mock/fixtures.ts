@@ -1,6 +1,7 @@
 import type { ChatMessage } from "amazon-ivs-chat-messaging";
 import type { Model } from "../api/client";
 import { AppError } from "../lib/errors";
+import { modulesRequest, NOT_MATCHED } from "./modules";
 
 // Unique marker used to check that production builds contain no fixtures.
 export const fixtureMarker = "SYNCSTREAM_MOCK_FIXTURE_ONLY";
@@ -239,6 +240,8 @@ function search(classId: string, q: string): Model<"SearchOut"> {
 }
 
 export function request(url: string, method: string, body: unknown): unknown {
+  const handled = modulesRequest(url, method, body, getRole() === "teacher");
+  if (handled !== NOT_MATCHED) return handled;
   const input = (body ?? {}) as Record<string, string>;
   if (url === "/api/classes/join") {
     const found = classes.find((c) => c.join_code === input.join_code);
