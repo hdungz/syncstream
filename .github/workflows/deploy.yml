@@ -1,0 +1,60 @@
+name: Deploy (OIDC)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Triển khai App & Pipeline qua AWS OIDC
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ap-south-1
+      JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build giao diện web
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Đăng nhập AWS qua OIDC (role github-deploy)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::505464394550:role/syncstream-dev-github-deploy
+          aws-region: ap-south-1
+
+      - name: Lấy PublicKeyMaterial từ stack Data (vì *.pem trong .gitignore không commit)
+        run: |
+          mkdir -p infra/keys
+          aws cloudformation get-template --stack-name SyncStream-dev-Data \
+            --query 'TemplateBody.Resources.IvsPlaybackKey.Properties.PublicKeyMaterial' \
+            --output text > infra/keys/ivs-playback-public.pem
+
+      - name: Xem diff và triển khai App + Pipeline
+        working-directory: infra
+        run: |
+          npx aws-cdk@2.1147.0 diff SyncStream-dev-App SyncStream-dev-Pipeline
+          npx aws-cdk@2.1147.0 deploy SyncStream-dev-App SyncStream-dev-Pipeline --require-approval never
+

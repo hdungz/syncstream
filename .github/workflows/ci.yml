@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  infra:
+    name: Hạ tầng CDK (pytest & synth)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+    env:
+      CDK_SYNTH_PLACEHOLDER_KEY: "1"
+      CDK_SKIP_BUNDLING: "1"
+      JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Chạy unit test CDK
+        run: uv run --with pytest python -m pytest -q
+      - name: Kiểm tra cdk synth (bỏ qua bundling Docker và AWS lookup)
+        run: npx aws-cdk@2.1147.0 synth --no-lookups --quiet
+
+  pipeline:
+    name: Pipeline Lambdas (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Test transcribe_step và summarize
+        run: |
+          uv run --python 3.12 --with pytest --with boto3 pytest -q -p no:cacheprovider \
+            pipeline/lambdas/transcribe_step/tests \
+            pipeline/lambdas/summarize/tests
+      - name: Test dispatcher, publish, status_sync, reconciler
+        run: |
+          uv run --python 3.12 --with pytest --with "psycopg[binary]" --with boto3 pytest -q -p no:cacheprovider \
+            pipeline/lambdas/dispatcher/tests
+
+  backend:
+    name: Backend API (pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Chạy pytest backend
+        run: uv run pytest -q
+
+  frontend:
+    name: Web Frontend (tsc, lint, test, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
