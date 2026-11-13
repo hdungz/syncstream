@@ -10,7 +10,13 @@ import { usePlayback } from "../hooks/usePlayback";
 import { ErrorNotice } from "./Feedback";
 import { PlayerPlaceholder } from "./LivePlayer";
 
-export type ReplayHandle = { seek: (seconds: number) => void };
+export type ReplayHandle = {
+  seek: (seconds: number) => void;
+  /** Khung hình đang hiện, JPEG base64 (không có tiền tố data:), rộng tối đa 1024px; null nếu chưa có hình. */
+  captureFrame: () => string | null;
+};
+
+const FRAME_MAX_WIDTH = 1024;
 
 /**
  * Xem lại bản ghi (FR-09, FR-12). API đặt signed cookie CloudFront cho thư mục bản ghi rồi trả URL playlist HLS
@@ -39,6 +45,27 @@ export const ReplayPlayer = forwardRef<
       }
       player.seekTo(seconds);
       player.play();
+    },
+    captureFrame() {
+      const video = videoRef.current;
+      // HAVE_CURRENT_DATA: chưa bấm phát lần nào thì chưa có khung hình để chụp.
+      if (!video || video.readyState < 2 || !video.videoWidth) return null;
+      const scale = Math.min(1, FRAME_MAX_WIDTH / video.videoWidth);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(video.videoWidth * scale);
+      canvas.height = Math.round(video.videoHeight * scale);
+      const context = canvas.getContext("2d");
+      if (!context) return null;
+      try {
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        // Bản ghi cùng domain với web nên canvas không bị khóa; nếu trình duyệt vẫn chặn thì bỏ ảnh.
+        const url = canvas.toDataURL("image/jpeg", 0.8);
+        return url.startsWith("data:image/jpeg;base64,")
+          ? url.slice("data:image/jpeg;base64,".length)
+          : null;
+      } catch {
+        return null;
+      }
     },
   }));
 

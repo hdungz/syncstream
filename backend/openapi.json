@@ -1081,6 +1081,7 @@
           "sessions"
         ],
         "summary": "Ask the Lecture (FR-15)",
+        "description": "Trả lời câu hỏi về một buổi READY, chỉ dựa trên bản ghi lời, dẫn nguồn theo đoạn. `position_s`: các đoạn quanh chỗ đang xem luôn được gửi kèm làm ngữ cảnh.",
         "operationId": "ask_api_sessions__session_id__ask_post",
         "security": [
           {
@@ -1153,6 +1154,9 @@
               }
             }
           },
+          "503": {
+            "description": "Không gọi được LLM, gửi lại câu hỏi sau"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1169,6 +1173,28 @@
   },
   "components": {
     "schemas": {
+      "AskFrame": {
+        "properties": {
+          "format": {
+            "type": "string",
+            "const": "jpeg",
+            "title": "Format",
+            "default": "jpeg"
+          },
+          "data": {
+            "type": "string",
+            "maxLength": 2100000,
+            "title": "Data",
+            "description": "Ảnh JPEG mã hóa base64, tối đa 1,5 MB sau khi giải mã"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "AskFrame",
+        "description": "Khung hình video tại chỗ đang xem, web chụp từ trình phát lúc gửi câu hỏi. Không lưu lại."
+      },
       "AskIn": {
         "properties": {
           "question": {
@@ -1179,6 +1205,40 @@
             "examples": [
               "Target tracking khác step scaling thế nào?"
             ]
+          },
+          "position_s": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position S",
+            "description": "Vị trí đang xem (giây); các đoạn quanh đó luôn được gửi kèm để hỏi được \"đoạn này\", \"công thức vừa rồi\""
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/AskTurn"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "History",
+            "description": "Tối đa 4 lượt hỏi đáp gần nhất, cho câu hỏi nối tiếp",
+            "default": []
+          },
+          "frame": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AskFrame"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Khung hình đang xem, để đọc bảng, slide, công thức trên hình"
           }
         },
         "type": "object",
@@ -1219,6 +1279,32 @@
           "grounded"
         ],
         "title": "AskOut"
+      },
+      "AskTurn": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Question"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "question"
+        ],
+        "title": "AskTurn"
       },
       "BroadcastOut": {
         "properties": {

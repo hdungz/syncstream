@@ -205,7 +205,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ask the Lecture (FR-15) */
+        /**
+         * Ask the Lecture (FR-15)
+         * @description Trả lời câu hỏi về một buổi READY, chỉ dựa trên bản ghi lời, dẫn nguồn theo đoạn. `position_s`: các đoạn quanh chỗ đang xem luôn được gửi kèm làm ngữ cảnh.
+         */
         post: operations["ask_api_sessions__session_id__ask_post"];
         delete?: never;
         options?: never;
@@ -217,6 +220,23 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AskFrame
+         * @description Khung hình video tại chỗ đang xem, web chụp từ trình phát lúc gửi câu hỏi. Không lưu lại.
+         */
+        AskFrame: {
+            /**
+             * Format
+             * @default jpeg
+             * @constant
+             */
+            format: "jpeg";
+            /**
+             * Data
+             * @description Ảnh JPEG mã hóa base64, tối đa 1,5 MB sau khi giải mã
+             */
+            data: string;
+        };
         /** AskIn */
         AskIn: {
             /**
@@ -224,6 +244,19 @@ export interface components {
              * @example Target tracking khác step scaling thế nào?
              */
             question: string;
+            /**
+             * Position S
+             * @description Vị trí đang xem (giây); các đoạn quanh đó luôn được gửi kèm để hỏi được "đoạn này", "công thức vừa rồi"
+             */
+            position_s?: number | null;
+            /**
+             * History
+             * @description Tối đa 4 lượt hỏi đáp gần nhất, cho câu hỏi nối tiếp
+             * @default []
+             */
+            history: components["schemas"]["AskTurn"][];
+            /** @description Khung hình đang xem, để đọc bảng, slide, công thức trên hình */
+            frame?: components["schemas"]["AskFrame"] | null;
         };
         /** AskOut */
         AskOut: {
@@ -239,6 +272,13 @@ export interface components {
              * @default []
              */
             citations: components["schemas"]["Citation"][];
+        };
+        /** AskTurn */
+        AskTurn: {
+            /** Question */
+            question: string;
+            /** Answer */
+            answer?: string | null;
         };
         /** BroadcastOut */
         BroadcastOut: {
@@ -1070,6 +1110,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description Không gọi được LLM, gửi lại câu hỏi sau */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

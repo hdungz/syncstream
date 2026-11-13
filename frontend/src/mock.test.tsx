@@ -172,6 +172,39 @@ describe("isolated mock preview", () => {
     expect(screen.queryByLabelText("Tin nhắn cho lớp")).toBeNull();
   });
 
+  it("asks the AI assistant about the part being watched and jumps to the cited time", async () => {
+    open("/sessions/ready");
+    await screen.findByLabelText("Bản ghi buổi học");
+    fireEvent.click(screen.getByRole("button", { name: /07:00 Cân bằng tải/ }));
+    const assistant = screen.getByRole("region", { name: "Trợ giảng AI" });
+    expect(assistant.textContent).toContain("Đang xem 07:00");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Đoạn này đang giảng gì?" }),
+    );
+    const log = screen.getByRole("log", { name: "Hội thoại với trợ giảng" });
+    await waitFor(() =>
+      expect(log.textContent).toContain("Bộ cân bằng tải tiếp nhận yêu cầu"),
+    );
+    expect(log.textContent).toContain("tại 07:00");
+    // Mặc định gửi kèm khung hình; video trong jsdom chưa có hình nên báo chưa chụp được.
+    expect(
+      screen
+        .getByRole("button", { name: "Gửi kèm khung hình đang xem" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(log.textContent).toContain("chưa chụp được khung hình");
+    // Tua về đầu rồi bấm dẫn nguồn: video và bản ghi lời quay lại 07:00.
+    fireEvent.click(
+      screen.getByRole("button", { name: /00:00 Mục tiêu và kiến trúc/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Xem tại 07:00" }));
+    expect(
+      screen
+        .getByRole("button", { name: /^07:00 Bộ cân bằng tải/ })
+        .getAttribute("aria-current"),
+    ).toBe("true");
+  });
+
   it("class catalog filters by chip and by the header search", async () => {
     open("/");
     await screen.findByRole("heading", { name: "Lớp học", level: 1 });

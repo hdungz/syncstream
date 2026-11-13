@@ -5,6 +5,7 @@ import { useResource } from "../hooks/useResource";
 import { timestamp } from "../lib/format";
 import { ErrorNotice, Loading } from "./Feedback";
 import { useSearchParams } from "react-router-dom";
+import { AskPanel } from "./AskPanel";
 import { ReplayPlayer } from "./ReplayPlayer";
 import type { ReplayHandle } from "./ReplayPlayer";
 
@@ -51,40 +52,46 @@ export function StudyMaterials({
   }
   return (
     <section className="study-layout" aria-label="Nội dung bài giảng">
-      <aside className="chapter-sidebar" aria-labelledby="chapters-heading">
-        <h2 id="chapters-heading">Nội dung buổi học</h2>
-        <ErrorNotice message={session.error} retry={session.retry} />
-        {session.loading && <Loading>Đang tải nội dung…</Loading>}
-        <ol className="chapters">
-          {chapters.map((chapter, index) => (
-            <li key={`${chapter.start_s}-${index}`}>
-              <button
-                className={active === index ? "active" : ""}
-                aria-current={active === index ? "true" : undefined}
-                onClick={() => jump(chapter.start_s)}
-              >
-                <span className="timecode">{timestamp(chapter.start_s)}</span>
-                <span>{chapter.title}</span>
-              </button>
-            </li>
-          ))}
-        </ol>
-        {session.data && !chapters.length && (
-          <p className="muted">Chưa có danh sách chương.</p>
-        )}
-        <p className="small muted chapter-hint">
-          Bấm chương hoặc một đoạn bản ghi lời để video phát từ đúng chỗ đó.
-        </p>
-      </aside>
+      <div className="replay-anchor study-player" ref={playerBox}>
+        <ReplayPlayer
+          ref={player}
+          sessionId={sessionId}
+          startAt={startAt}
+          onTime={setPosition}
+        />
+      </div>
+      <AskPanel
+        sessionId={sessionId}
+        position={position}
+        onJump={jump}
+        captureFrame={() => player.current?.captureFrame() ?? null}
+      />
       <div className="study-main">
-        <div className="replay-anchor" ref={playerBox}>
-          <ReplayPlayer
-            ref={player}
-            sessionId={sessionId}
-            startAt={startAt}
-            onTime={setPosition}
-          />
-        </div>
+        <article
+          className="panel chapter-panel"
+          aria-labelledby="chapters-heading"
+        >
+          <h2 id="chapters-heading">Nội dung buổi học</h2>
+          <ErrorNotice message={session.error} retry={session.retry} />
+          {session.loading && <Loading>Đang tải nội dung…</Loading>}
+          <ol className="chapters">
+            {chapters.map((chapter, index) => (
+              <li key={`${chapter.start_s}-${index}`}>
+                <button
+                  className={active === index ? "active" : ""}
+                  aria-current={active === index ? "true" : undefined}
+                  onClick={() => jump(chapter.start_s)}
+                >
+                  <span className="timecode">{timestamp(chapter.start_s)}</span>
+                  <span>{chapter.title}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+          {session.data && !chapters.length && (
+            <p className="muted">Chưa có danh sách chương.</p>
+          )}
+        </article>
         {session.data && (
           <article className="panel">
             <h2>Tóm tắt bài giảng</h2>

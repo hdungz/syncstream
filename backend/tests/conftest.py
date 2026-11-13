@@ -104,6 +104,7 @@ class FakeLlm:
         self.answer: str | None = None
         self.error: Exception | None = None
         self.prompts: list[str] = []
+        self.images: list[list[bytes]] = []
 
 
 @pytest.fixture
@@ -115,8 +116,9 @@ def fake_aws(monkeypatch):
     gateway = FakeAws()
     gateway.llm = FakeLlm()
 
-    def llm_json(system, user):
+    def llm_json(system, user, images=None):
         gateway.llm.prompts.append(user)
+        gateway.llm.images.append(images or [])
         if gateway.llm.error:
             raise gateway.llm.error
         if gateway.llm.answer is None:
