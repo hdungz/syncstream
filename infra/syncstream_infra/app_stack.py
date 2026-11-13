@@ -1,4 +1,4 @@
-"""API của SyncStream (tài liệu kiến trúc mục 4, quyết định 11; mục 6).
+"""API của SyncStream (tài liệu kiến trúc mục 4, quyết định 11; mục 5.3; mục 6).
 
 Người dùng → CloudFront (HTTPS) → VPC origin → ALB nội bộ (subnet app) → ECS Fargate (FastAPI, ARM64).
 ALB không có IP công khai; chỉ CloudFront vào được, qua prefix list origin-facing của CloudFront.
@@ -22,6 +22,8 @@ from aws_cdk import aws_secretsmanager as secretsmanager
 from aws_cdk.aws_ecr_assets import Platform
 from constructs import Construct
 
+from .config import CONFIG
+
 BACKEND_DIR = "../backend"
 
 
@@ -32,7 +34,8 @@ class AppStack(cdk.Stack):
                  playback_private_key: secretsmanager.ISecret, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
-        self.cluster = ecs.Cluster(self, "Cluster", vpc=vpc, cluster_name="syncstream-dev")
+        is_dev = CONFIG.stage == "dev"
+        self.cluster = ecs.Cluster(self, "Cluster", vpc=vpc, cluster_name=CONFIG.name_prefix)
 
         # AppSg thuộc stack mạng. Nạp lại ở dạng immutable để CDK không tự thêm rule vào stack mạng
         # (gây vòng phụ thuộc Network <-> App); rule cần thiết khai báo tường minh trong stack này.
@@ -52,6 +55,10 @@ class AppStack(cdk.Stack):
             vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS),
             idle_timeout=cdk.Duration.seconds(60),
         )
+        self.alb = alb
+
+        # ARN cố định của state machine cha để không tạo vòng phụ thuộc AppStack <-> PipelineStack.
+        pipeline_sm_arn = f"arn:aws:states:{self.region}:{self.account}:stateMachine:{CONFIG.name_prefix}-pipeline"
 
         # --- API trên Fargate ---
         task = ecs.FargateTaskDefinition(
@@ -59,6 +66,7 @@ class AppStack(cdk.Stack):
             runtime_platform=ecs.RuntimePlatform(cpu_architecture=ecs.CpuArchitecture.ARM64,
                                                  operating_system_family=ecs.OperatingSystemFamily.LINUX),
         )
+        self.api_task = task
         task.add_container(
             "api",
             image=ecs.ContainerImage.from_asset(BACKEND_DIR, platform=Platform.LINUX_ARM64),
@@ -75,6 +83,7 @@ class AppStack(cdk.Stack):
                 "IVS_RECORDING_CONFIG_ARN": recording_config_arn,
                 "IVS_CHAT_LOGGING_CONFIG_ARN": chat_logging_arn,
                 "IVS_PLAYBACK_KEY_SECRET_ID": playback_private_key.secret_arn,
+                "STATE_MACHINE_ARN": pipeline_sm_arn,
             },
             secrets={
                 "DB_USER": ecs.Secret.from_secrets_manager(db.secret, "username"),
@@ -85,7 +94,7 @@ class AppStack(cdk.Stack):
                 interval=cdk.Duration.seconds(30), timeout=cdk.Duration.seconds(5), retries=3,
                 start_period=cdk.Duration.seconds(20)),
         )
-        recordings.grant_read(task.task_role)
+        # Kiến trúc 5.3: api-task KHÔNG được phép đọc hoặc xóa object trong bucket ghi hình (dùng cho E3 AccessDenied).
         playback_private_key.grant_read(task.task_role)
         # Tạo và quản lý kênh IVS, phòng chat theo buổi học (S1.07, S1.08); chỉ trong tài khoản và region này.
         task.task_role.add_to_principal_policy(iam.PolicyStatement(
@@ -98,9 +107,14 @@ class AppStack(cdk.Stack):
             resources=[f"arn:aws:ivschat:{self.region}:{self.account}:*"]))
         task.task_role.add_to_principal_policy(iam.PolicyStatement(
             actions=["cognito-idp:AdminGetUser"], resources=[user_pool.user_pool_arn]))
+        # SRS 6.2 & pipeline/README.md: khi giáo viên bấm kết thúc sau lúc mảnh cuối đã đóng, API tự chốt RECORDED
+        # và khởi động execution của state machine cha (chỉ đúng quyền StartExecution trên state machine đó).
+        task.task_role.add_to_principal_policy(iam.PolicyStatement(
+            actions=["states:StartExecution"], resources=[pipeline_sm_arn]))
 
         self.api = ecs.FargateService(
-            self, "Api", cluster=self.cluster, task_definition=task, service_name="syncstream-api",
+            self, "Api", cluster=self.cluster, task_definition=task,
+            service_name="syncstream-api" if is_dev else f"{CONFIG.name_prefix}-api",
             desired_count=1, security_groups=[app_sg], assign_public_ip=False,
             vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS),
             circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
@@ -113,7 +127,7 @@ class AppStack(cdk.Stack):
                                          scale_in_cooldown=cdk.Duration.seconds(120), scale_out_cooldown=cdk.Duration.seconds(60))
 
         listener = alb.add_listener("Http", port=80, open=False)
-        listener.add_targets(
+        self.target_group = listener.add_targets(
             "Api", port=8000, protocol=elbv2.ApplicationProtocol.HTTP, targets=[self.api],
             health_check=elbv2.HealthCheck(path="/healthz", healthy_http_codes="200",
                                            interval=cdk.Duration.seconds(15), healthy_threshold_count=2),
@@ -123,7 +137,7 @@ class AppStack(cdk.Stack):
         # --- Web tĩnh (React build) trong bucket riêng tư, CloudFront đọc qua OAC ---
         web_bucket = s3.Bucket(
             self, "Web",
-            bucket_name=f"syncstream-web-{self.account}",
+            bucket_name=f"syncstream-web-{self.account}" if is_dev else f"syncstream-web-{CONFIG.stage}-{self.account}",
             block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
             encryption=s3.BucketEncryption.S3_MANAGED,
             enforce_ssl=True,
@@ -145,7 +159,7 @@ class AppStack(cdk.Stack):
         )
         # VPC origin khai báo riêng để ID cố định: sửa cấu hình distribution không làm thay VPC origin (mất ~15 phút).
         api_vpc_origin = cf.VpcOrigin(
-            self, "ApiVpcOrigin", vpc_origin_name="syncstream-dev-api",
+            self, "ApiVpcOrigin", vpc_origin_name=f"{CONFIG.name_prefix}-api",
             endpoint=cf.VpcOriginEndpoint.application_load_balancer(alb),
             http_port=80, protocol_policy=cf.OriginProtocolPolicy.HTTP_ONLY,
         )
@@ -162,7 +176,7 @@ class AppStack(cdk.Stack):
         # --- CloudFront: điểm vào HTTPS duy nhất. /api/* → ALB, còn lại → web ---
         self.distribution = cf.Distribution(
             self, "Cdn",
-            comment="SyncStream dev",
+            comment=f"SyncStream {CONFIG.stage}",
             price_class=cf.PriceClass.PRICE_CLASS_200,
             default_root_object="index.html",
             default_behavior=cf.BehaviorOptions(
@@ -188,6 +202,5 @@ class AppStack(cdk.Stack):
             )
 
         cdk.CfnOutput(self, "WebUrl", value=f"https://{self.distribution.distribution_domain_name}/")
-
         cdk.CfnOutput(self, "ApiUrl", value=f"https://{self.distribution.distribution_domain_name}/api/docs")
         cdk.CfnOutput(self, "DistributionId", value=self.distribution.distribution_id)
