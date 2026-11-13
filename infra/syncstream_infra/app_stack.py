@@ -67,7 +67,7 @@ class AppStack(cdk.Stack):
                                                  operating_system_family=ecs.OperatingSystemFamily.LINUX),
         )
         self.api_task = task
-        task.add_container(
+        api_container = task.add_container(
             "api",
             image=ecs.ContainerImage.from_asset(BACKEND_DIR, platform=Platform.LINUX_ARM64),
             port_mappings=[ecs.PortMapping(container_port=8000)],
@@ -96,6 +96,26 @@ class AppStack(cdk.Stack):
         )
         # Kiến trúc 5.3: api-task KHÔNG được phép đọc hoặc xóa object trong bucket ghi hình (dùng cho E3 AccessDenied).
         playback_private_key.grant_read(task.task_role)
+
+        # --- Xem lại bằng signed cookie (S2.07, FR-09, NFR-12; Kiến trúc mục 5.3) ---
+        # Cặp khóa RSA 2048 riêng cho CloudFront: public key ở repo (infra/keys/*.pub), private key chỉ ở secret này
+        # (đặt giá trị bằng put-secret-value từ file, không qua template, không vào log).
+        replay_key_path = pathlib.Path(__file__).parent.parent / "keys" / "cloudfront-replay-public.pub"
+        replay_public_key = cf.PublicKey(
+            self, "ReplayPublicKey",
+            encoded_key=replay_key_path.read_text(),
+            comment="SyncStream: ky cookie xem lai ban ghi ivs/*",
+        )
+        replay_key_group = cf.KeyGroup(self, "ReplayKeyGroup", items=[replay_public_key],
+                                       comment="SyncStream: nguoi xem ban ghi phai co signed cookie")
+        replay_signing_key = secretsmanager.Secret(
+            self, "ReplaySigningKey", secret_name=f"syncstream/{CONFIG.stage}/cloudfront-replay",
+            description="Private key RSA ky signed cookie CloudFront (cap voi ReplayPublicKey)",
+            removal_policy=cdk.RemovalPolicy.DESTROY,
+        )
+        replay_signing_key.grant_read(task.task_role)
+        api_container.add_environment("CLOUDFRONT_KEY_PAIR_ID", replay_public_key.public_key_id)
+        api_container.add_environment("CLOUDFRONT_SIGNING_KEY_SECRET_ID", replay_signing_key.secret_arn)
         # Tạo và quản lý kênh IVS, phòng chat theo buổi học (S1.07, S1.08); chỉ trong tài khoản và region này.
         task.task_role.add_to_principal_policy(iam.PolicyStatement(
             # StopStream, DeleteStreamKey: giáo viên kết thúc buổi thì ngắt luồng và khóa không cho phát lại.
@@ -186,20 +206,51 @@ class AppStack(cdk.Stack):
                 function_associations=[cf.FunctionAssociation(
                     function=spa_rewrite, event_type=cf.FunctionEventType.VIEWER_REQUEST)],
             ),
-            additional_behaviors={"/api/*": api_behavior, "/healthz": api_behavior},
+            additional_behaviors={
+                "/api/*": api_behavior,
+                "/healthz": api_behavior,
+                # Bản ghi HLS: chỉ người có signed cookie hợp lệ cho đúng thư mục kênh (API đặt cookie, Path theo kênh).
+                # Cùng domain với web nên trình phát tự gửi cookie, không cần CORS. Bucket nạp ở dạng tham chiếu để CDK
+                # không sửa bucket policy của stack Data (policy cho CloudFront khai báo ở data.py).
+                "/ivs/*": cf.BehaviorOptions(
+                    origin=origins.S3BucketOrigin.with_origin_access_control(
+                        s3.Bucket.from_bucket_attributes(self, "RecordingsRef", bucket_name=recordings.bucket_name,
+                                                         bucket_arn=recordings.bucket_arn)),
+                    viewer_protocol_policy=cf.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+                    allowed_methods=cf.AllowedMethods.ALLOW_GET_HEAD,
+                    cache_policy=cf.CachePolicy.CACHING_OPTIMIZED,
+                    trusted_key_groups=[replay_key_group],
+                ),
+            },
         )
+        api_container.add_environment("CLOUDFRONT_DOMAIN", self.distribution.distribution_domain_name)
 
         # Chỉ deploy web khi đã build (`npm run build` trong frontend/); chưa build thì bỏ qua.
         web_dist = pathlib.Path(__file__).resolve().parents[2] / "frontend" / "dist"
         if (web_dist / "index.html").exists():
+            # Hai lượt tải: assets/ (tên có mã hash) cache lâu; index.html và player/ (file wasm của IVS Player, tên không
+            # đổi theo phiên bản) luôn hỏi lại (no-cache), nếu không trình duyệt giữ index.html cũ trỏ tới bundle cũ.
+            # Web không được dùng đường /ivs/: đường đó trên CloudFront là bản ghi (behavior /ivs/* bên dưới).
+            # prune=False ở cả hai để lượt này không xóa file của lượt kia.
             s3deploy.BucketDeployment(
                 self, "WebDeploy",
                 destination_bucket=web_bucket,
-                sources=[s3deploy.Source.asset(str(web_dist))],
+                sources=[s3deploy.Source.asset(str(web_dist), exclude=["index.html", "player", "player/*"])],
+                cache_control=[s3deploy.CacheControl.max_age(cdk.Duration.days(365)), s3deploy.CacheControl.immutable()],
+                prune=False,
+                memory_limit=512,
+            )
+            index_deploy = s3deploy.BucketDeployment(
+                self, "WebIndexDeploy",
+                destination_bucket=web_bucket,
+                sources=[s3deploy.Source.asset(str(web_dist), exclude=["assets", "assets/*"])],
+                cache_control=[s3deploy.CacheControl.no_cache()],
+                prune=False,
                 distribution=self.distribution,
                 distribution_paths=["/*"],
                 memory_limit=512,
             )
+            index_deploy.node.add_dependency(self.node.find_child("WebDeploy"))
 
         cdk.CfnOutput(self, "WebUrl", value=f"https://{self.distribution.distribution_domain_name}/")
         cdk.CfnOutput(self, "ApiUrl", value=f"https://{self.distribution.distribution_domain_name}/api/docs")
