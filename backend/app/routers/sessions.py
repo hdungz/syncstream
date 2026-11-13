@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response, status
 
+from .. import ask_ai
 from ..auth import CurrentUser
 from ..aws import Aws
 from ..db import repo
@@ -17,7 +18,6 @@ from ..models import (
     BroadcastOut,
     ChatTokenOut,
     Chapter,
-    Citation,
     PlaybackOut,
     ProcessingStatus,
     RecordingStatus,
@@ -166,15 +166,17 @@ def get_transcript(session_id: UUID, user: CurrentUser, db: Database) -> Transcr
     ])
 
 
-@router.post("/{session_id}/ask", summary="Ask the Lecture (FR-15)")
-def ask(session_id: UUID, body: AskIn, user: CurrentUser, db: Database) -> AskOut:
+@router.post("/{session_id}/ask", summary="Ask the Lecture (FR-15)",
+             description="Trả lời câu hỏi về một buổi READY, chỉ dựa trên bản ghi lời, dẫn nguồn theo đoạn. "
+                         "`position_s`: các đoạn quanh chỗ đang xem luôn được gửi kèm làm ngữ cảnh.",
+             responses={503: {"description": "Không gọi được LLM, gửi lại câu hỏi sau"}})
+def ask(session_id: UUID, body: AskIn, user: CurrentUser, db: Database, aws: Aws) -> AskOut:
     s, _ = get_session_for(db, user, session_id)
     if s.processing_status != ProcessingStatus.READY:
         raise HTTPException(status.HTTP_409_CONFLICT, "Bản ghi lời chưa sẵn sàng")
-    # TODO(S3.x): full-text lấy tối đa 5 đoạn, gọi Lambda `ask`, kiểm tra cited_chunks có thật.
-    words = {w for w in body.question.lower().split() if len(w) > 3}
-    found = [ch for ch in s.chunks if words & set(ch.text.lower().split())][:5]
-    if not found:
-        return AskOut(grounded=False)
-    return AskOut(grounded=True, answer=f"(mẫu) Theo bài giảng: {found[0].text}",
-                  citations=[Citation(chunk_no=ch.no, start_s=ch.start_s) for ch in found[:2]])
+    try:
+        return ask_ai.ask(db, aws, s, body)
+    except Exception as exc:  # noqa: BLE001 - lỗi LLM (hết giờ, throttle, JSON sai) đều cho gửi lại
+        logger.warning("ask_llm_failed session=%s error=%s", session_id, type(exc).__name__)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "Trợ giảng đang bận, vui lòng hỏi lại sau ít giây") from None

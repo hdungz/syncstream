@@ -156,8 +156,16 @@ class SearchOut(BaseModel):
                                    "unavailable: không gọi được LLM, chỉ có hits")
 
 
+class AskTurn(BaseModel):
+    question: str = Field(max_length=500)
+    answer: str | None = Field(None, max_length=2000)
+
+
 class AskIn(BaseModel):
     question: str = Field(min_length=3, max_length=500, examples=["Target tracking khác step scaling thế nào?"])
+    position_s: float | None = Field(None, ge=0, description="Vị trí đang xem (giây); các đoạn quanh đó luôn được "
+                                                             "gửi kèm để hỏi được \"đoạn này\", \"công thức vừa rồi\"")
+    history: list[AskTurn] = Field([], max_length=4, description="Tối đa 4 lượt hỏi đáp gần nhất, cho câu hỏi nối tiếp")
 
 
 class Citation(BaseModel):

@@ -324,6 +324,28 @@ export function request(url: string, method: string, body: unknown): unknown {
         url: "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
         expires_at: new Date(Date.now() + 3600000).toISOString(),
       };
+    case "ask": {
+      // Giả lập trợ giảng: trả lời theo đoạn đang xem, hoặc đoạn đầu tiên có từ của câu hỏi.
+      const ask = (body ?? {}) as Model<"AskIn">;
+      const words = fold(ask.question)
+        .split(/\W+/)
+        .filter((w) => w.length > 3);
+      const watching =
+        ask.position_s == null
+          ? undefined
+          : demoChunks.find(
+              (c) => c.start_s <= ask.position_s! && ask.position_s! < c.end_s,
+            );
+      const chunk =
+        demoChunks.find((c) => words.some((w) => fold(c.text).includes(w))) ??
+        watching;
+      if (!chunk) return { grounded: false, answer: null, citations: [] };
+      return {
+        grounded: true,
+        answer: `(mẫu) Ở đoạn này thầy giảng: ${chunk.text}`,
+        citations: [{ chunk_no: chunk.no, start_s: chunk.start_s }],
+      };
+    }
     case "chat-token":
       return {
         token: fixtureMarker,

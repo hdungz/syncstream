@@ -1,3 +1,4 @@
+import json
 from uuid import uuid4
 
 import pytest
@@ -77,15 +78,19 @@ def test_broadcast_teacher_only():
     assert client.get(f"/api/sessions/{s['id']}/broadcast", headers=T).status_code == 409
 
 
-def test_search_and_ask():
+def test_search_and_ask(fake_aws):
     cid = first_class(S)["id"]
     hits = client.get(f"/api/classes/{cid}/search", params={"q": "target tracking"}, headers=S).json()["hits"]
     assert hits and hits[0]["start_s"] == 120.0
     s = session_by_title(cid, "Auto Scaling")
+    fake_aws.llm.answer = json.dumps({"answer": "Target tracking giữ CPU quanh mức đặt.",
+                                      "cited_chunks": [hits[0]["chunk_no"]]})
     ok = client.post(f"/api/sessions/{s['id']}/ask", json={"question": "target tracking là gì"}, headers=S).json()
-    assert ok["grounded"] and ok["citations"]
+    assert ok["grounded"] and ok["citations"] == [{"chunk_no": hits[0]["chunk_no"], "start_s": 120.0}]
+    fake_aws.llm.prompts.clear()
     no = client.post(f"/api/sessions/{s['id']}/ask", json={"question": "kubernetes helm chart"}, headers=S).json()
     assert no == {"grounded": False, "answer": None, "citations": []}
+    assert fake_aws.llm.prompts == []  # SRS 5.4: không có đoạn phù hợp thì không gọi LLM
 
 
 def test_search_vietnamese_with_and_without_diacritics():
@@ -471,3 +476,52 @@ def json_moments(items):
     import json
 
     return json.dumps({"moments": items}, ensure_ascii=False)
+
+
+# FR-15 có vị trí đang xem.
+
+def _ready_session():
+    cid = first_class(S)["id"]
+    s = session_by_title(cid, "Auto Scaling")
+    chunks = client.get(f"/api/sessions/{s['id']}/transcript", headers=S).json()["chunks"]
+    return s["id"], chunks
+
+
+def test_ask_about_current_position_sends_watching_chunks(fake_aws):
+    sid, chunks = _ready_session()
+    current = chunks[-1]
+    fake_aws.llm.answer = json.dumps({"answer": "Đoạn này nói về giới hạn số máy.", "cited_chunks": [current["no"]]})
+    body = client.post(f"/api/sessions/{sid}/ask",
+                       json={"question": "đoạn này đang nói gì vậy", "position_s": current["start_s"] + 5},
+                       headers=S).json()
+    assert body["grounded"] and body["citations"] == [{"chunk_no": current["no"], "start_s": current["start_s"]}]
+    prompt = fake_aws.llm.prompts[0]
+    assert "## Đang xem" in prompt and f"[{current['no']} " in prompt
+    assert "## Tóm tắt" in prompt
+
+
+def test_ask_rejects_answer_without_valid_citation(fake_aws):
+    sid, chunks = _ready_session()
+    fake_aws.llm.answer = json.dumps({"answer": "Bịa ra.", "cited_chunks": [9999]})
+    body = client.post(f"/api/sessions/{sid}/ask",
+                       json={"question": "đoạn này nói gì", "position_s": chunks[0]["start_s"]}, headers=S).json()
+    assert body == {"grounded": False, "answer": None, "citations": []}
+
+
+def test_ask_follow_up_uses_history(fake_aws):
+    sid, chunks = _ready_session()
+    fake_aws.llm.answer = json.dumps({"answer": None, "cited_chunks": []})
+    client.post(f"/api/sessions/{sid}/ask", json={
+        "question": "cho ví dụ đi", "position_s": 0,
+        "history": [{"question": "target tracking là gì", "answer": "Giữ CPU quanh mức đặt."}],
+    }, headers=S)
+    prompt = fake_aws.llm.prompts[0]
+    assert "Học sinh: target tracking là gì" in prompt
+    assert "## Đoạn liên quan tới câu hỏi" in prompt  # tìm thêm bằng câu hỏi trước
+
+
+def test_ask_returns_503_when_llm_fails(fake_aws):
+    sid, chunks = _ready_session()
+    fake_aws.llm.error = TimeoutError("chậm")
+    r = client.post(f"/api/sessions/{sid}/ask", json={"question": "đoạn này nói gì", "position_s": 0}, headers=S)
+    assert r.status_code == 503

@@ -187,3 +187,21 @@ def search_candidates(db: Session, class_id: UUID, q: str, top: int = 12) -> lis
         ORDER BY s.scheduled_at, c.session_id, c.no
     """), {"class_id": class_id, "q": q, "top": top}).mappings()
     return [dict(row) for row in rows]
+
+
+def ask_candidates(db: Session, session_id: UUID, words: list[str], top: int = 5) -> list[int]:
+    """FR-15: tối đa `top` đoạn của MỘT buổi khớp ít nhất một từ (đã bỏ từ dừng), xếp theo ts_rank_cd."""
+    if not words:
+        return []
+    rows = db.execute(text("""
+        WITH query AS (
+            SELECT to_tsquery('simple', string_agg(quote_literal(lexeme), ' | ')) AS any_word
+            FROM unnest(tsvector_to_array(to_tsvector('simple', public.f_unaccent(:q)))) AS lexeme
+        )
+        SELECT c.no
+        FROM transcript_chunks c CROSS JOIN query
+        WHERE c.session_id = :sid AND c.tsv @@ query.any_word
+        ORDER BY ts_rank_cd(c.tsv, query.any_word) DESC, c.no
+        LIMIT :top
+    """), {"sid": session_id, "q": " ".join(words), "top": top})
+    return [row[0] for row in rows]

@@ -86,6 +86,7 @@ export async function request<
       409: "Nội dung chưa sẵn sàng hoặc trạng thái vừa thay đổi. Vui lòng thử lại.",
       422: "Thông tin chưa hợp lệ. Vui lòng kiểm tra lại các trường.",
       429: "Có quá nhiều yêu cầu. Vui lòng thử lại sau ít phút.",
+      503: "Dịch vụ đang bận, vui lòng thử lại sau ít giây.",
     };
     throw new AppError(
       messages[response.status] ??
@@ -145,6 +146,12 @@ export const api = {
     request("/api/classes/{class_id}/search", "get", {
       params: { class_id: classId },
       query: { q },
+      signal,
+    }),
+  ask: (id: string, body: Model<"AskIn">, signal?: AbortSignal) =>
+    request("/api/sessions/{session_id}/ask", "post", {
+      params: { session_id: id },
+      body,
       signal,
     }),
   transcript: (id: string, signal?: AbortSignal) =>
