@@ -22,6 +22,7 @@ from aws_cdk import aws_secretsmanager as secretsmanager
 from aws_cdk.aws_ecr_assets import Platform
 from constructs import Construct
 
+from . import bedrock
 from .config import CONFIG
 
 BACKEND_DIR = "../backend"
@@ -131,6 +132,11 @@ class AppStack(cdk.Stack):
         # và khởi động execution của state machine cha (chỉ đúng quyền StartExecution trên state machine đó).
         task.task_role.add_to_principal_policy(iam.PolicyStatement(
             actions=["states:StartExecution"], resources=[pipeline_sm_arn]))
+        # FR-13: tìm kiếm gọi LLM chọn khoảng thời gian liên quan trong các đoạn full-text tìm được.
+        if CONFIG.llm_provider == "bedrock":
+            api_container.add_environment("LLM_MODEL", CONFIG.llm_model)
+            for statement in bedrock.invoke_statements(self.region, self.account, CONFIG.llm_model):
+                task.task_role.add_to_principal_policy(statement)
 
         self.api = ecs.FargateService(
             self, "Api", cluster=self.cluster, task_definition=task,

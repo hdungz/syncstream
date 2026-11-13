@@ -239,12 +239,15 @@ describe("isolated mock preview", () => {
     fireEvent.submit(
       screen.getByRole("search", { name: "Tìm trong bản ghi lời" }),
     );
-    const results = await screen.findByRole("list", {
-      name: "Kết quả tìm kiếm",
+    const moments = await screen.findByRole("list", {
+      name: "Đoạn bài giảng liên quan",
     });
-    const link = results.querySelector("a")!;
-    expect(link.getAttribute("href")).toMatch(/^\/sessions\/ready\?t=420$/);
+    expect(moments.textContent).toContain("07:00 – ");
+    expect(moments.textContent).toContain('nhắc tới "can bang tai"');
+    const results = screen.getByRole("list", { name: "Kết quả tìm kiếm" });
     expect(results.querySelector("mark")?.textContent).toBe("cân bằng tải");
+    const link = moments.querySelector("a")!;
+    expect(link.getAttribute("href")).toMatch(/^\/sessions\/ready\?t=420$/);
     fireEvent.click(link);
     await screen.findByRole("heading", { name: "Tóm tắt bài giảng" });
     await waitFor(() =>

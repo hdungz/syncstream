@@ -157,3 +157,33 @@ def search(db: Session, class_id: UUID, q: str) -> list[SearchHit]:
         LIMIT 20
     """), {"class_id": class_id, "q": q}).mappings()
     return [SearchHit(**row) for row in rows]
+
+
+def search_candidates(db: Session, class_id: UUID, q: str, top: int = 12) -> list[dict]:
+    """Ứng viên cho LLM chọn khoảng thời gian (FR-13): `top` đoạn khớp tốt nhất, chỉ cần có MỘT từ của câu tìm
+    (để không bỏ sót đoạn nói về chủ đề mà dùng chữ khác), kèm đoạn liền trước và liền sau làm ngữ cảnh.
+    Trả các đoạn theo buổi rồi theo số thứ tự, mỗi đoạn có `hit` = có khớp từ khóa hay chỉ là ngữ cảnh."""
+    rows = db.execute(text("""
+        WITH query AS (
+            SELECT to_tsquery('simple', string_agg(quote_literal(lexeme), ' | ')) AS any_word,
+                   phraseto_tsquery('simple', public.f_unaccent(:q)) AS phrase
+            FROM unnest(tsvector_to_array(to_tsvector('simple', public.f_unaccent(:q)))) AS lexeme
+        ), best AS (
+            SELECT c.session_id, c.no
+            FROM transcript_chunks c
+            JOIN sessions s ON s.id = c.session_id
+            CROSS JOIN query
+            WHERE s.class_id = :class_id AND c.tsv @@ query.any_word
+            ORDER BY strpos(lower(c.text), lower(btrim(:q))) > 0 DESC,
+                     c.tsv @@ query.phrase DESC,
+                     ts_rank_cd(c.tsv, query.any_word) DESC, c.session_id, c.no
+            LIMIT :top
+        )
+        SELECT DISTINCT c.session_id, s.title AS session_title, s.scheduled_at, c.no, c.start_s, c.end_s, c.text,
+               EXISTS (SELECT 1 FROM best b2 WHERE b2.session_id = c.session_id AND b2.no = c.no) AS hit
+        FROM best b
+        JOIN transcript_chunks c ON c.session_id = b.session_id AND c.no BETWEEN b.no - 1 AND b.no + 1
+        JOIN sessions s ON s.id = c.session_id
+        ORDER BY s.scheduled_at, c.session_id, c.no
+    """), {"class_id": class_id, "q": q, "top": top}).mappings()
+    return [dict(row) for row in rows]

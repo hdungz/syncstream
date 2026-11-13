@@ -1,3 +1,4 @@
+import json
 """Kiểm thử hạ tầng CDK (S1.05, S2.06, S2.07, S2.11, S2.12, S3.07, S3.09)."""
 
 import os
@@ -308,3 +309,26 @@ def test_s207_replay_behavior_requires_signed_cookie(synthesized_stacks):
             }
         },
     )
+
+
+def test_s208_api_task_can_invoke_only_the_configured_llm(synthesized_stacks):
+    """FR-13: task API gọi đúng model đã cấu hình qua inference profile, không có bedrock:* hay model khác."""
+    app_tpl = synthesized_stacks["app"]
+    app_tpl.has_resource_properties(
+        "AWS::ECS::TaskDefinition",
+        {"ContainerDefinitions": Match.array_with([Match.object_like({
+            "Name": "api",
+            "Environment": Match.array_with([{"Name": "LLM_MODEL", "Value": CONFIG.llm_model}]),
+        })])},
+    )
+    policies = app_tpl.find_resources("AWS::IAM::Policy")
+    bedrock_statements = [
+        stmt for lid, res in policies.items() if lid.startswith("ApiTaskTaskRoleDefaultPolicy")
+        for stmt in res["Properties"]["PolicyDocument"]["Statement"]
+        if "bedrock" in json.dumps(stmt.get("Action"))
+    ]
+    assert len(bedrock_statements) == 3
+    model_id = CONFIG.llm_model.split(".", 1)[1]
+    for stmt in bedrock_statements:
+        assert stmt["Action"] == "bedrock:InvokeModel"
+        assert stmt["Resource"].endswith(CONFIG.llm_model) or stmt["Resource"].endswith(model_id)

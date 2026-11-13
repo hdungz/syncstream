@@ -136,9 +136,24 @@ class SearchHit(BaseModel):
     rank: float
 
 
+class SearchMoment(BaseModel):
+    """Một khoảng thời gian bài giảng nói về từ khóa, do LLM chọn trong các đoạn full-text tìm được (FR-13)."""
+    session_id: UUID
+    session_title: str
+    start_s: float = Field(description="Đầu đoạn bản ghi lời đầu tiên của khoảng")
+    end_s: float = Field(description="Cuối đoạn bản ghi lời cuối cùng của khoảng")
+    title: str = Field(description="Tên ngắn của nội dung trong khoảng, ví dụ \"Công thức cường độ điện trường\"")
+    explanation: str = Field(description="1–2 câu: bài giảng nhắc tới từ khóa thế nào trong khoảng này")
+    chunk_nos: list[int] = Field(description="Các đoạn bản ghi lời làm nguồn, đã kiểm tra là có thật")
+
+
 class SearchOut(BaseModel):
     q: str
-    hits: list[SearchHit]
+    hits: list[SearchHit] = Field(description="Các đoạn khớp chữ (full-text), giữ để dự phòng")
+    moments: list[SearchMoment] = Field(default=[], description="Khoảng thời gian liên quan nhất, xếp theo độ liên quan")
+    ai_status: Literal["ok", "not_found", "unavailable"] = Field(
+        "unavailable", description="ok: có moments; not_found: LLM không thấy đoạn nào thật sự nói về từ khóa; "
+                                   "unavailable: không gọi được LLM, chỉ có hits")
 
 
 class AskIn(BaseModel):
