@@ -215,6 +215,24 @@ class PipelineStack(cdk.Stack):
             log_retention=logs.RetentionDays.ONE_WEEK,
         )
         self.llm_secret.grant_read(self.summarize)
+        if CONFIG.llm_provider == "bedrock":
+            # Policy 3 phần cho inference profile global (tài liệu Bedrock "Global cross-Region inference"):
+            # profile ở region gọi, foundation model ở region gọi, foundation model global (ARN không có region).
+            model_id = CONFIG.llm_model.split(".", 1)[1] if CONFIG.llm_model.startswith("global.") else CONFIG.llm_model
+            profile_arn = f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/{CONFIG.llm_model}"
+            self.summarize.add_to_role_policy(iam.PolicyStatement(
+                actions=["bedrock:InvokeModel"], resources=[profile_arn],
+                conditions={"StringEquals": {"aws:RequestedRegion": self.region}}))
+            self.summarize.add_to_role_policy(iam.PolicyStatement(
+                actions=["bedrock:InvokeModel"],
+                resources=[f"arn:aws:bedrock:{self.region}::foundation-model/{model_id}"],
+                conditions={"StringEquals": {"aws:RequestedRegion": self.region,
+                                             "bedrock:InferenceProfileArn": profile_arn}}))
+            self.summarize.add_to_role_policy(iam.PolicyStatement(
+                actions=["bedrock:InvokeModel"],
+                resources=[f"arn:aws:bedrock:::foundation-model/{model_id}"],
+                conditions={"StringEquals": {"aws:RequestedRegion": "unspecified",
+                                             "bedrock:InferenceProfileArn": profile_arn}}))
         self.summarize.add_to_role_policy(iam.PolicyStatement(
             actions=["s3:GetObject"], resources=[recordings.arn_for_objects("derived/*/transcript.json")]))
         self.summarize.add_to_role_policy(iam.PolicyStatement(
