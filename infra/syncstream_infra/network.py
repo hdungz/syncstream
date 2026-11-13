@@ -18,7 +18,9 @@ class NetworkStack(cdk.Stack):
 
         nat = ec2.NatProvider.instance_v2(
             instance_type=ec2.InstanceType("t4g.small"),
-            machine_image=ec2.MachineImage.latest_amazon_linux2023(cpu_type=ec2.AmazonLinuxCpuType.ARM_64),
+            # Ghim AMI đang chạy (AL2023 ARM64). Dùng "latest" thì mỗi khi AWS ra AMI mới, deploy sẽ thay máy NAT
+            # và cắt mạng ra ngoài của API, Lambda. Muốn nâng AMI thì đổi ở đây, có chủ đích.
+            machine_image=ec2.MachineImage.generic_linux({"ap-south-1": "ami-0ad4556e30d575c12"}),
             default_allowed_traffic=ec2.NatTrafficDirection.OUTBOUND_ONLY,
         )
 

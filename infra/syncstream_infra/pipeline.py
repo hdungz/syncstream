@@ -172,17 +172,21 @@ class PipelineStack(cdk.Stack):
         self.transcribe_step.add_to_role_policy(iam.PolicyStatement(
             actions=["s3:GetObject"],
             resources=[recordings.arn_for_objects("derived/*/audio.m4a"),
-                       recordings.arn_for_objects("processing/*/transcribe.json")],
+                       recordings.arn_for_objects("derived/*/transcribe.json")],
         ))
         self.transcribe_step.add_to_role_policy(iam.PolicyStatement(
             actions=["s3:PutObject"],
-            resources=[recordings.arn_for_objects("processing/*/transcribe.json"),
-                       recordings.arn_for_objects("processing/*/transcript.json")],
+            resources=[recordings.arn_for_objects("derived/*/transcribe.json"),
+                       recordings.arn_for_objects("derived/*/transcript.json")],
         ))
 
         # --- SUMMARIZE: Lambda ngoài VPC, giới hạn concurrency = 3 ---
-        self.llm_secret = secretsmanager.Secret.from_secret_name_v2(
-            self, "LlmApiKey", f"syncstream/{CONFIG.stage}/llm")
+        # CDK tạo secret (giá trị ngẫu nhiên giữ chỗ); Lead đặt key thật bằng put-secret-value, không qua template.
+        self.llm_secret = secretsmanager.Secret(
+            self, "LlmApiKey", secret_name=f"syncstream/{CONFIG.stage}/llm",
+            description="API key LLM cho Lambda summarize (dat gia tri bang put-secret-value)",
+            removal_policy=cdk.RemovalPolicy.DESTROY,
+        )
         summarize_dir = ROOT / "pipeline" / "lambdas" / "summarize"
         self.summarize = lambda_.Function(
             self, "Summarize",
@@ -205,9 +209,9 @@ class PipelineStack(cdk.Stack):
         )
         self.llm_secret.grant_read(self.summarize)
         self.summarize.add_to_role_policy(iam.PolicyStatement(
-            actions=["s3:GetObject"], resources=[recordings.arn_for_objects("processing/*/transcript.json")]))
+            actions=["s3:GetObject"], resources=[recordings.arn_for_objects("derived/*/transcript.json")]))
         self.summarize.add_to_role_policy(iam.PolicyStatement(
-            actions=["s3:PutObject"], resources=[recordings.arn_for_objects("processing/*/summary.json")]))
+            actions=["s3:PutObject"], resources=[recordings.arn_for_objects("derived/*/summary.json")]))
 
         # --- PUBLISH: Lambda trong VPC ---
         self.publish = lambda_.Function(
@@ -226,8 +230,8 @@ class PipelineStack(cdk.Stack):
         db.secret.grant_read(self.publish)
         self.publish.add_to_role_policy(iam.PolicyStatement(
             actions=["s3:GetObject"],
-            resources=[recordings.arn_for_objects("processing/*/transcript.json"),
-                       recordings.arn_for_objects("processing/*/summary.json")],
+            resources=[recordings.arn_for_objects("derived/*/transcript.json"),
+                       recordings.arn_for_objects("derived/*/summary.json")],
         ))
 
         # --- Child State Machine: extract-audio (ecs:runTask.sync + CheckExitCode) ---
@@ -615,6 +619,12 @@ class PipelineStack(cdk.Stack):
             sid="AllowAssumeCdkBootstrapRoles",
             actions=["sts:AssumeRole"],
             resources=[f"arn:aws:iam::{self.account}:role/cdk-hnb659fds-*-{self.account}-{self.region}"],
+        ))
+        # Workflow đọc public key IVS từ template của stack Data (file .pem không commit).
+        self.github_deploy_role.add_to_policy(iam.PolicyStatement(
+            sid="AllowReadDataStackTemplate",
+            actions=["cloudformation:GetTemplate"],
+            resources=[f"arn:aws:cloudformation:{self.region}:{self.account}:stack/{CONFIG.prefix}-Data/*"],
         ))
         self.github_deploy_role.add_to_policy(iam.PolicyStatement(
             sid="AllowUpdateApplicationArtifacts",
