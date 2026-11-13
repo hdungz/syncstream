@@ -20,10 +20,10 @@ class Config:
     stage: str = os.environ.get("SYNCSTREAM_STAGE", "dev")
 
     # Cấu hình LLM dùng chung cho Lambda summarize (và ask ở giai đoạn 3).
-    # Lúc dev dùng TrollLLM (gpt-6-luna), demo final đổi sang DeepSeek qua biến môi trường.
+    # Gọi qua TrollLLM (API kiểu OpenAI), model gemini-3-8-flash (đổi từ gpt-6-luna ngày 13/11/2026).
     llm_provider: str = os.environ.get("SYNCSTREAM_LLM_PROVIDER", "openai")
     llm_base_url: str = os.environ.get("SYNCSTREAM_LLM_BASE_URL", "https://chat.trollllm.xyz/v1")
-    llm_model: str = os.environ.get("SYNCSTREAM_LLM_MODEL", "gpt-6-luna")
+    llm_model: str = os.environ.get("SYNCSTREAM_LLM_MODEL", "gemini-3-8-flash")
     # Reserved concurrency cho Lambda summarize (Kiến trúc mục 3 & 6: 3).
     # Nếu tài khoản chưa được AWS nâng quota Lambda concurrency >= 103, đặt SYNCSTREAM_SUMMARIZE_CONCURRENCY=0.
     summarize_reserved_concurrency: int = _int_env("SYNCSTREAM_SUMMARIZE_CONCURRENCY", 3)
