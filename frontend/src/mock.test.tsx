@@ -153,15 +153,21 @@ describe("isolated mock preview", () => {
     ).toBeNull();
   });
 
-  it("shows READY materials and changes the selected chapter without starting replay", async () => {
+  it("shows READY materials with the replay player and jumps by chapter", async () => {
     open("/sessions/ready");
     await screen.findByRole("heading", { name: "Tóm tắt bài giảng" });
     await screen.findByText(/Hôm nay chúng ta tìm hiểu kiến trúc ba tầng/);
+    await screen.findByLabelText("Bản ghi buổi học");
     const chapter = screen.getByRole("button", { name: /07:00 Cân bằng tải/ });
     fireEvent.click(chapter);
     expect(chapter.getAttribute("aria-current")).toBe("true");
-    expect(document.querySelector("video")).toBeNull();
-    expect(screen.getByText("Bản xem lại sẽ có ở giai đoạn 2")).toBeDefined();
+    // Đoạn bản ghi lời bắt đầu ở 07:00 trở thành đoạn đang xem.
+    expect(
+      screen
+        .getByRole("button", { name: /Bộ cân bằng tải tiếp nhận yêu cầu/ })
+        .getAttribute("aria-current"),
+    ).toBe("true");
+    expect(screen.queryByText(/giai đoạn 2/)).toBeNull();
   });
 
   it("class catalog filters by chip and by the header search", async () => {
@@ -221,5 +227,30 @@ describe("isolated mock preview", () => {
     const title = screen.getByRole("grid").getAttribute("aria-label");
     fireEvent.click(screen.getByRole("button", { name: "Tháng sau" }));
     expect(screen.getByRole("grid").getAttribute("aria-label")).not.toBe(title);
+  });
+  it("class search finds transcript text without accents and links to the timestamp", async () => {
+    open("/classes/cloud/search");
+    await screen.findByRole("heading", { name: "Tìm trong bản ghi lời" });
+    fireEvent.change(screen.getByLabelText("Từ khóa"), {
+      target: { value: "can bang tai" },
+    });
+    fireEvent.submit(
+      screen.getByRole("search", { name: "Tìm trong bản ghi lời" }),
+    );
+    const results = await screen.findByRole("list", {
+      name: "Kết quả tìm kiếm",
+    });
+    const link = results.querySelector("a")!;
+    expect(link.getAttribute("href")).toMatch(/^\/sessions\/ready\?t=420$/);
+    expect(results.querySelector("mark")?.textContent).toBe("cân bằng tải");
+    fireEvent.click(link);
+    await screen.findByRole("heading", { name: "Tóm tắt bài giảng" });
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("button", { name: /Bộ cân bằng tải tiếp nhận yêu cầu/ })
+          .getAttribute("aria-current"),
+      ).toBe("true"),
+    );
   });
 });

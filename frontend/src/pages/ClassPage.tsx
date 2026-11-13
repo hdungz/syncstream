@@ -7,6 +7,7 @@ import {
   useNavigate,
   useOutletContext,
   useParams,
+  useSearchParams,
 } from "react-router-dom";
 import { api } from "../api/client";
 import type { Model } from "../api/client";
@@ -14,7 +15,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useResource } from "../hooks/useResource";
 import type { ClassSession } from "../hooks/useAllSessions";
 import { AppError, errorMessage } from "../lib/errors";
-import { dateTime, vietnamDateToIso } from "../lib/format";
+import { dateTime, timestamp, vietnamDateToIso } from "../lib/format";
 import { hourMinute, relativeDay, weekLabel, weekStart } from "../lib/calendar";
 import { CopyField } from "../components/CopyField";
 import { EmptyState, ErrorNotice, Loading } from "../components/Feedback";
@@ -112,6 +113,7 @@ export function ClassLayout() {
                       "Danh sách và trạng thái",
                     ],
                     ["/calendar", "Lịch", "calendar", "Lịch tháng của lớp"],
+                    ["/search", "Tìm kiếm", "search", "Tìm trong bản ghi lời"],
                   ] as [string, string, IconName, string][]
                 ).map(([path, label, icon, sub]) => (
                   <NavLink
@@ -392,4 +394,97 @@ export function ClassSessions() {
 export function ClassCalendar() {
   const { sessions } = useClass();
   return <CalendarView sessions={sessions} showClass={false} />;
+}
+
+/** Đoạn trích từ API có từ khóa bọc trong <b>…</b>: tách thành chữ thường và <mark>, không chèn HTML thô. */
+function Snippet({ text }: { text: string }) {
+  return (
+    <>
+      {text
+        .split(/(<b>.*?<\/b>)/g)
+        .filter(Boolean)
+        .map((part, i) =>
+          part.startsWith("<b>") ? (
+            <mark key={i}>{part.slice(3, -4)}</mark>
+          ) : (
+            <span key={i}>{part}</span>
+          ),
+        )}
+    </>
+  );
+}
+
+/** Tìm từ khóa trong bản ghi lời các buổi của lớp (FR-13); bấm kết quả thì mở buổi ở đúng mốc thời gian. */
+export function ClassSearch() {
+  const { classroom } = useClass();
+  const [params, setParams] = useSearchParams();
+  const q = params.get("q") ?? "";
+  const [value, setValue] = useState(q);
+  const load = useCallback(
+    (signal: AbortSignal) =>
+      q.trim().length >= 2
+        ? api.search(classroom.id, q.trim(), signal)
+        : Promise.resolve(undefined),
+    [classroom.id, q],
+  );
+  const { data, error, loading, retry } = useResource(load);
+  return (
+    <section aria-labelledby="search-heading">
+      <h2 id="search-heading" className="section-title">
+        Tìm trong bản ghi lời
+      </h2>
+      <form
+        className="search-form"
+        role="search"
+        aria-label="Tìm trong bản ghi lời"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setParams(value.trim() ? { q: value.trim() } : {});
+        }}
+      >
+        <label className="sr-only" htmlFor="transcript-search">
+          Từ khóa
+        </label>
+        <input
+          id="transcript-search"
+          type="search"
+          minLength={2}
+          maxLength={100}
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          placeholder="Ví dụ: cân bằng tải"
+        />
+        <button className="button">Tìm</button>
+      </form>
+      <ErrorNotice message={error} retry={retry} />
+      {loading && <Loading>Đang tìm…</Loading>}
+      {data && data.hits.length === 0 && (
+        <EmptyState title={`Không thấy "${data.q}" trong bản ghi lời.`}>
+          <p className="small muted">
+            Thử từ khác. Chỉ tìm được trong các buổi đã có bản ghi lời.
+          </p>
+        </EmptyState>
+      )}
+      {data && data.hits.length > 0 && (
+        <ol className="search-hits" aria-label="Kết quả tìm kiếm">
+          {data.hits.map((hit) => (
+            <li key={`${hit.session_id}-${hit.chunk_no}`}>
+              <Link
+                className="search-hit"
+                to={`/sessions/${hit.session_id}?t=${Math.floor(hit.start_s)}`}
+              >
+                <span className="search-hit-head">
+                  <strong>{hit.session_title}</strong>
+                  <span className="timecode">{timestamp(hit.start_s)}</span>
+                </span>
+                <span className="search-hit-text">
+                  <Snippet text={hit.snippet} />
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
 }

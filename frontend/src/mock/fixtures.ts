@@ -164,6 +164,67 @@ const sessions: Model<"SessionOut">[] = [
         : [],
   })),
 ];
+const demoChunks = [
+  {
+    no: 1,
+    start_s: 0,
+    end_s: 420,
+    text: "Hôm nay chúng ta tìm hiểu kiến trúc ba tầng. Tách biệt giao diện, nghiệp vụ và dữ liệu giúp mỗi phần có thể được triển khai và mở rộng độc lập.",
+  },
+  {
+    no: 2,
+    start_s: 420,
+    end_s: 1080,
+    text: "Bộ cân bằng tải tiếp nhận yêu cầu và phân phối đến các máy chủ đang hoạt động. Kiểm tra sức khỏe giúp loại bỏ máy chủ gặp sự cố khỏi nhóm nhận yêu cầu.",
+  },
+  {
+    no: 3,
+    start_s: 1080,
+    end_s: 2100,
+    text: "Tự động mở rộng dựa trên chỉ số sử dụng tài nguyên. Hãy chọn một chỉ số phù hợp với ứng dụng, đặt ngưỡng mục tiêu và theo dõi thời gian khởi động máy chủ.",
+  },
+  {
+    no: 4,
+    start_s: 2100,
+    end_s: 3200,
+    text: "Bài tập: vẽ kiến trúc ứng dụng ba tầng, xác định điểm lỗi đơn và đề xuất cách cải thiện khả năng phục hồi.",
+  },
+];
+
+function fold(text: string) {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase();
+}
+
+/** Giả lập /search: tìm không phân biệt dấu trong bản ghi lời mẫu của các buổi READY của lớp. */
+function search(classId: string, q: string): Model<"SearchOut"> {
+  const needle = fold(q.trim());
+  const hits = sessions
+    .filter(
+      (s) => s.class_id === classId && s.status.processing_status === "READY",
+    )
+    .flatMap((s) =>
+      demoChunks
+        .filter((c) => fold(c.text).includes(needle))
+        .map((c) => {
+          const at = fold(c.text).indexOf(needle);
+          const snippet = `${c.text.slice(0, at)}<b>${c.text.slice(at, at + needle.length)}</b>${c.text.slice(at + needle.length)}`;
+          return {
+            session_id: s.id,
+            session_title: s.title,
+            chunk_no: c.no,
+            start_s: c.start_s,
+            snippet,
+            rank: 1,
+          };
+        }),
+    );
+  return { q, hits };
+}
+
 export function request(url: string, method: string, body: unknown): unknown {
   const input = (body ?? {}) as Record<string, string>;
   if (url === "/api/classes/join") {
@@ -193,6 +254,12 @@ export function request(url: string, method: string, body: unknown): unknown {
       join_code: getRole() === "teacher" ? c.join_code : undefined,
     }));
   }
+  const searchMatch = url.match(/^\/api\/classes\/([^/]+)\/search\?(.*)$/);
+  if (searchMatch)
+    return search(
+      searchMatch[1],
+      new URLSearchParams(searchMatch[2]).get("q") ?? "",
+    );
   const classMatch = url.match(/^\/api\/classes\/([^/]+)\/sessions$/);
   if (classMatch) {
     if (method === "post") {
@@ -233,6 +300,12 @@ export function request(url: string, method: string, body: unknown): unknown {
         stream_key: `${fixtureMarker}-stream-key`,
       };
     case "playback":
+      if (session.status.recording_status === "RECORDED")
+        return {
+          mode: "replay",
+          url: "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
+          expires_at: new Date(Date.now() + 7200000).toISOString(),
+        };
       return {
         mode: "live",
         url: "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
@@ -251,32 +324,7 @@ export function request(url: string, method: string, body: unknown): unknown {
       return {
         session_id: session.id,
         duration_s: 3200,
-        chunks: [
-          {
-            no: 1,
-            start_s: 0,
-            end_s: 420,
-            text: "Hôm nay chúng ta tìm hiểu kiến trúc ba tầng. Tách biệt giao diện, nghiệp vụ và dữ liệu giúp mỗi phần có thể được triển khai và mở rộng độc lập.",
-          },
-          {
-            no: 2,
-            start_s: 420,
-            end_s: 1080,
-            text: "Bộ cân bằng tải tiếp nhận yêu cầu và phân phối đến các máy chủ đang hoạt động. Kiểm tra sức khỏe giúp loại bỏ máy chủ gặp sự cố khỏi nhóm nhận yêu cầu.",
-          },
-          {
-            no: 3,
-            start_s: 1080,
-            end_s: 2100,
-            text: "Tự động mở rộng dựa trên chỉ số sử dụng tài nguyên. Hãy chọn một chỉ số phù hợp với ứng dụng, đặt ngưỡng mục tiêu và theo dõi thời gian khởi động máy chủ.",
-          },
-          {
-            no: 4,
-            start_s: 2100,
-            end_s: 3200,
-            text: "Bài tập: vẽ kiến trúc ứng dụng ba tầng, xác định điểm lỗi đơn và đề xuất cách cải thiện khả năng phục hồi.",
-          },
-        ],
+        chunks: demoChunks,
       };
     default:
       throw new AppError("Chức năng chưa có dữ liệu xem trước.", 404);

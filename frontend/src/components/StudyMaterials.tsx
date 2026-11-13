@@ -4,7 +4,9 @@ import { api } from "../api/client";
 import { useResource } from "../hooks/useResource";
 import { timestamp } from "../lib/format";
 import { ErrorNotice, Loading } from "./Feedback";
-import { PlayerPlaceholder } from "./LivePlayer";
+import { useSearchParams } from "react-router-dom";
+import { ReplayPlayer } from "./ReplayPlayer";
+import type { ReplayHandle } from "./ReplayPlayer";
 
 export function StudyMaterials({
   sessionId,
@@ -23,10 +25,30 @@ export function StudyMaterials({
   );
   const session = useResource(loadSession);
   const transcript = useResource(loadTranscript);
-  const [active, setActive] = useState(0);
-  const transcriptRef = useRef<HTMLDivElement>(null);
-  const activeChapter = session.data?.chapters?.[active];
-  const nextChapter = session.data?.chapters?.[active + 1];
+  const [params] = useSearchParams();
+  const startParam = Number(params.get("t"));
+  const startAt =
+    Number.isFinite(startParam) && startParam > 0 ? startParam : undefined;
+  const player = useRef<ReplayHandle>(null);
+  // Vị trí đang xem: theo video khi đang phát, theo chỗ vừa bấm khi chưa phát.
+  const [position, setPosition] = useState(startAt ?? 0);
+  const chapters = session.data?.chapters ?? [];
+  const active = chapters.reduce(
+    (found, chapter, index) =>
+      chapter.start_s <= position + 0.5 ? index : found,
+    0,
+  );
+  const chunks = transcript.data?.chunks ?? [];
+  const playingChunk = chunks.find(
+    (c) => c.start_s <= position + 0.5 && position < c.end_s,
+  );
+  const playerBox = useRef<HTMLDivElement>(null);
+  /** Bấm chương hoặc đoạn bản ghi lời: video nhảy tới mốc đó và đưa người xem lên trình phát. */
+  function jump(seconds: number) {
+    setPosition(seconds);
+    player.current?.seek(seconds);
+    playerBox.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }
   return (
     <section className="study-layout" aria-label="Nội dung bài giảng">
       <aside className="chapter-sidebar" aria-labelledby="chapters-heading">
@@ -34,22 +56,12 @@ export function StudyMaterials({
         <ErrorNotice message={session.error} retry={session.retry} />
         {session.loading && <Loading>Đang tải nội dung…</Loading>}
         <ol className="chapters">
-          {session.data?.chapters?.map((chapter, index) => (
+          {chapters.map((chapter, index) => (
             <li key={`${chapter.start_s}-${index}`}>
               <button
                 className={active === index ? "active" : ""}
                 aria-current={active === index ? "true" : undefined}
-                onClick={() => {
-                  setActive(index);
-                  const chunks = transcript.data?.chunks ?? [];
-                  const chunk =
-                    chunks.find((c) => c.end_s > chapter.start_s) ??
-                    chunks.at(-1);
-                  if (chunk)
-                    transcriptRef.current
-                      ?.querySelector(`[data-chunk="${chunk.no}"]`)
-                      ?.scrollIntoView({ behavior: "smooth", block: "center" });
-                }}
+                onClick={() => jump(chapter.start_s)}
               >
                 <span className="timecode">{timestamp(chapter.start_s)}</span>
                 <span>{chapter.title}</span>
@@ -57,18 +69,22 @@ export function StudyMaterials({
             </li>
           ))}
         </ol>
-        {session.data && !session.data.chapters?.length && (
+        {session.data && !chapters.length && (
           <p className="muted">Chưa có danh sách chương.</p>
         )}
         <p className="small muted chapter-hint">
-          Chọn chương để đọc phần bản ghi lời tương ứng.
+          Bấm chương hoặc một đoạn bản ghi lời để video phát từ đúng chỗ đó.
         </p>
       </aside>
       <div className="study-main">
-        <PlayerPlaceholder
-          title="Buổi học đã kết thúc"
-          subtitle="Bản xem lại sẽ có ở giai đoạn 2"
-        />
+        <div className="replay-anchor" ref={playerBox}>
+          <ReplayPlayer
+            ref={player}
+            sessionId={sessionId}
+            startAt={startAt}
+            onTime={setPosition}
+          />
+        </div>
         {session.data && (
           <article className="panel">
             <h2>Tóm tắt bài giảng</h2>
@@ -81,16 +97,19 @@ export function StudyMaterials({
           <h2>Bản ghi lời</h2>
           <ErrorNotice message={transcript.error} retry={transcript.retry} />
           {transcript.loading && <Loading>Đang tải bản ghi lời…</Loading>}
-          <div className="transcript-chunks" ref={transcriptRef}>
-            {transcript.data?.chunks.map((chunk) => (
-              <div
+          <div className="transcript-chunks">
+            {chunks.map((chunk) => (
+              <button
+                type="button"
                 data-chunk={chunk.no}
-                className={`transcript-chunk ${activeChapter && chunk.end_s > activeChapter.start_s && (!nextChapter || chunk.start_s < nextChapter.start_s) ? "active" : ""}`}
+                className={`transcript-chunk ${chunk === playingChunk ? "active" : ""}`}
+                aria-current={chunk === playingChunk ? "true" : undefined}
                 key={chunk.no}
+                onClick={() => jump(chunk.start_s)}
               >
                 <span className="timecode">{timestamp(chunk.start_s)}</span>
                 <p>{chunk.text}</p>
-              </div>
+              </button>
             ))}
           </div>
           {transcript.data && !transcript.data.chunks.length && (

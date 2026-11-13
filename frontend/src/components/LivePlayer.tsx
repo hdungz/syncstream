@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { MediaPlayer } from "amazon-ivs-player";
 import { usePlayback } from "../hooks/usePlayback";
 import { ErrorNotice } from "./Feedback";
+import { Icon } from "./Icon";
 
 function IvsVideo({ url, online }: { url: string; online: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -39,8 +40,8 @@ function IvsVideo({ url, online }: { url: string; online: boolean }) {
           return;
         }
         player = ivs.create({
-          wasmWorker: `${import.meta.env.BASE_URL}ivs/amazon-ivs-wasmworker.min.js`,
-          wasmBinary: `${import.meta.env.BASE_URL}ivs/amazonivsplayer.wasm`,
+          wasmWorker: `${import.meta.env.BASE_URL}player/amazon-ivs-wasmworker.min.js`,
+          wasmBinary: `${import.meta.env.BASE_URL}player/amazonivsplayer.wasm`,
         });
         playerRef.current = player;
         player.attachHTMLVideoElement(videoRef.current);
@@ -190,7 +191,7 @@ export function LivePlayer({
         <PlayerPlaceholder
           title={
             playback?.mode === "replay"
-              ? "Bản xem lại sẽ có ở giai đoạn 2"
+              ? "Buổi học vừa kết thúc"
               : "Đang kết nối bài giảng…"
           }
           subtitle="Bạn có thể tiếp tục trao đổi với lớp trong khung trò chuyện."
@@ -209,8 +210,8 @@ export function PlayerPlaceholder({
 }) {
   return (
     <div className="player-placeholder">
-      <span className="placeholder-play" aria-hidden="true">
-        ▷
+      <span className="placeholder-play">
+        <Icon name="play" size={28} />
       </span>
       <h2>{title}</h2>
       <p>{subtitle}</p>

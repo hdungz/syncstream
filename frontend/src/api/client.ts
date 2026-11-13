@@ -51,6 +51,7 @@ export async function request<
   method: M,
   options: {
     params?: Record<string, string>;
+    query?: Record<string, string>;
     body?: Body<paths[P][M]>;
     signal?: AbortSignal;
   } = {},
@@ -59,6 +60,7 @@ export async function request<
   for (const [key, value] of Object.entries(options.params ?? {})) {
     url = url.replace(`{${key}}`, encodeURIComponent(value));
   }
+  if (options.query) url += `?${new URLSearchParams(options.query)}`;
   if (import.meta.env.DEV && import.meta.env.VITE_MOCK === "1") {
     const mock = await import("../mock/fixtures");
     options.signal?.throwIfAborted();
@@ -137,6 +139,12 @@ export const api = {
   chatToken: (id: string, signal?: AbortSignal) =>
     request("/api/sessions/{session_id}/chat-token", "post", {
       params: { session_id: id },
+      signal,
+    }),
+  search: (classId: string, q: string, signal?: AbortSignal) =>
+    request("/api/classes/{class_id}/search", "get", {
+      params: { class_id: classId },
+      query: { q },
       signal,
     }),
   transcript: (id: string, signal?: AbortSignal) =>

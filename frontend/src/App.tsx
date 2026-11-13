@@ -5,6 +5,7 @@ import { ConfirmPage, LoginPage, SignupPage } from "./pages/AuthPages";
 import { ClassesPage } from "./pages/ClassesPage";
 import {
   ClassCalendar,
+  ClassSearch,
   ClassHome,
   ClassLayout,
   ClassSessions,
@@ -28,6 +29,7 @@ export function App() {
               <Route index element={<ClassHome />} />
               <Route path="sessions" element={<ClassSessions />} />
               <Route path="calendar" element={<ClassCalendar />} />
+              <Route path="search" element={<ClassSearch />} />
             </Route>
             <Route path="/sessions/:id" element={<SessionPage />} />
           </Route>
