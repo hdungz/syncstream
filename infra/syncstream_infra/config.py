@@ -34,6 +34,11 @@ class Config:
     alert_email: str = os.environ.get("SYNCSTREAM_ALERT_EMAIL", "")
     # Repo GitHub cho OIDC deploy role (S2.11, Kiến trúc 5.3).
     github_repo: str = os.environ.get("SYNCSTREAM_GITHUB_REPO", "hdungz/syncstream")
+    # Repo đang bật "immutable subject" của GitHub OIDC: claim sub dùng tên kèm ID cố định
+    # (repo:owner@owner_id/repo@repo_id:...), không đổi khi đổi tên repo. Xem bằng
+    # `gh api repos/hdungz/syncstream/actions/oidc/customization/sub` (sub_claim_prefix).
+    github_repo_immutable: str = os.environ.get(
+        "SYNCSTREAM_GITHUB_REPO_IMMUTABLE", "hdungz@52479099/syncstream@1445492155")
 
     @property
     def prefix(self) -> str:

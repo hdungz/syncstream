@@ -635,7 +635,11 @@ class PipelineStack(cdk.Stack):
                 github_oidc.open_id_connect_provider_arn,
                 conditions={
                     "StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"},
-                    "StringLike": {"token.actions.githubusercontent.com:sub": f"repo:{CONFIG.github_repo}:ref:refs/heads/main"},
+                    # Nhận cả dạng sub cũ và dạng immutable (repo đang bật), vẫn chỉ nhánh main.
+                    "StringLike": {"token.actions.githubusercontent.com:sub": [
+                        f"repo:{CONFIG.github_repo_immutable}:ref:refs/heads/main",
+                        f"repo:{CONFIG.github_repo}:ref:refs/heads/main",
+                    ]},
                 },
                 assume_role_action="sts:AssumeRoleWithWebIdentity",
             ),
