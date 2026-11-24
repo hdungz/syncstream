@@ -10,7 +10,7 @@ from ..auth import CurrentUser
 from ..aws import Aws
 from ..db import repo
 from ..db.models import SessionRow
-from ..db.session import Database
+from ..db.session import Database, release
 from ..deps import get_session_for, require_class_teacher
 from ..models import (
     AskIn,
@@ -99,6 +99,7 @@ def end_session(session_id: UUID, user: CurrentUser, db: Database, aws: Aws) -> 
 @router.get("/{session_id}/playback", summary="URL phát trực tiếp kèm token, hoặc URL xem lại kèm signed cookie")
 def get_playback(session_id: UUID, user: CurrentUser, db: Database, aws: Aws, response: Response) -> PlaybackOut:
     s, _ = get_session_for(db, user, session_id)
+    release(db)  # GetChannel và ký token không cần giữ kết nối DB
     if s.session_status == SessionStatus.LIVE:
         if not s.channel_arn:
             raise HTTPException(status.HTTP_409_CONFLICT, "Buổi học chưa có kênh phát")
@@ -141,6 +142,7 @@ def get_playback(session_id: UUID, user: CurrentUser, db: Database, aws: Aws, re
 @router.post("/{session_id}/chat-token", summary="Token IVS Chat; giáo viên có thêm quyền xóa tin và ngắt kết nối")
 def chat_token(session_id: UUID, user: CurrentUser, db: Database, aws: Aws) -> ChatTokenOut:
     s, role = get_session_for(db, user, session_id)
+    release(db)  # Cognito và IVS Chat không cần giữ kết nối DB
     # S2.09: phòng chat của buổi đã RECORDED bị reconciler xóa; trả 409 thay vì gọi IVS Chat rồi lỗi 502.
     if s.recording_status == RecordingStatus.RECORDED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Buổi học đã kết thúc, phòng chat không còn hoạt động")

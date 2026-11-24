@@ -8,7 +8,7 @@ from ..auth import CurrentUser, Teacher
 from ..aws import Aws
 from ..db import repo
 from ..db.models import ClassRow, SessionRow
-from ..db.session import Database
+from ..db.session import Database, release
 from ..deps import get_class_for, require_class_teacher
 from ..models import (
     ClassCreate,
@@ -97,5 +97,7 @@ def search(class_id: UUID, user: CurrentUser, db: Database, aws: Aws,
            q: str = Query(min_length=2, max_length=100)) -> SearchOut:
     get_class_for(db, user, class_id)
     hits = repo.search(db, class_id, q)
-    status, moments = search_ai.find_moments(aws, class_id, q, repo.search_candidates(db, class_id, q))
+    candidates = repo.search_candidates(db, class_id, q)
+    release(db)  # gọi Bedrock không giữ kết nối DB
+    status, moments = search_ai.find_moments(aws, class_id, q, candidates)
     return SearchOut(q=q, hits=hits, moments=moments, ai_status=status)

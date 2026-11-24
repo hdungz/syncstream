@@ -19,10 +19,10 @@ STATE=$(aws rds describe-db-instances --db-instance-identifier "$DB" --query 'DB
 [ "$STATE" = "stopped" ] && aws rds start-db-instance --db-instance-identifier "$DB" --query 'DBInstance.DBInstanceStatus' --output text
 aws rds wait db-instance-available --db-instance-identifier "$DB"
 
-echo "== ECS: API 1–3 task (target tracking CPU 60%)"
+echo "== ECS: API 1–6 task (target tracking CPU 60%)"
 aws application-autoscaling register-scalable-target --service-namespace ecs \
   --resource-id "service/$CLUSTER/$SERVICE" --scalable-dimension ecs:service:DesiredCount \
-  --min-capacity 1 --max-capacity 3 >/dev/null
+  --min-capacity 1 --max-capacity 6 >/dev/null
 aws ecs update-service --cluster "$CLUSTER" --service "$SERVICE" --desired-count 1 \
   --query 'service.desiredCount' --output text
 aws ecs wait services-stable --cluster "$CLUSTER" --services "$SERVICE"

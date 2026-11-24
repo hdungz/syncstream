@@ -358,3 +358,65 @@ def test_s3_materials_bucket_private_cors_and_api_scope(synthesized_stacks):
     assert len(statements) == 1
     resources = json.dumps(statements[0]["Resource"])
     assert "/materials/*" in resources and "/submissions/*" in resources
+
+
+_TEST_STAGE_SYNTH = """
+import json, os, sys
+sys.path.insert(0, os.getcwd())
+import aws_cdk as cdk
+from aws_cdk.assertions import Template
+from syncstream_infra.config import CONFIG
+from syncstream_infra.network import NetworkStack
+from syncstream_infra.data import DataStack
+from syncstream_infra.auth import AuthStack
+from syncstream_infra.app_stack import AppStack
+from syncstream_infra.pipeline import PipelineStack
+app = cdk.App(context={"aws:cdk:bundling-stacks": []})
+env = cdk.Environment(account=CONFIG.account, region=CONFIG.region)
+n = NetworkStack(app, f"{CONFIG.prefix}-Network", env=env)
+d = DataStack(app, f"{CONFIG.prefix}-Data", env=env, vpc=n.vpc, app_sg=n.app_sg)
+a = AuthStack(app, f"{CONFIG.prefix}-Auth", env=env)
+api = AppStack(app, f"{CONFIG.prefix}-App", env=env, vpc=n.vpc, app_sg=n.app_sg, db=d.db, recordings=d.recordings,
+               user_pool=a.user_pool, web_client=a.web_client, recording_config_arn=d.recording_config.attr_arn,
+               chat_logging_arn=d.chat_logging.attr_arn, playback_private_key=d.playback_private_key)
+p = PipelineStack(app, f"{CONFIG.prefix}-Pipeline", env=env, vpc=n.vpc, app_sg=n.app_sg, db=d.db,
+                  recordings=d.recordings, cluster=api.cluster, alb=api.alb, api_service=api.api)
+tpl = Template.from_stack(p)
+print(json.dumps({
+    "oidc": len(tpl.find_resources("Custom::AWSCDKOpenIdConnectProvider"))
+            + len(tpl.find_resources("AWS::IAM::OIDCProvider")),
+    "rules": sorted(r["Properties"].get("Name", "") for r in tpl.find_resources("AWS::Events::Rule").values()),
+}))
+"""
+
+
+def _synth_stage(**env):
+    import subprocess
+    out = subprocess.run(
+        [sys.executable, "-c", _TEST_STAGE_SYNTH], cwd=Path(__file__).resolve().parents[1], check=True,
+        capture_output=True, text=True, env={**os.environ, "CDK_SYNTH_PLACEHOLDER_KEY": "1", **env},
+    ).stdout
+    return json.loads(out.strip().splitlines()[-1])
+
+
+def test_s303_test_stage_skips_github_oidc_and_has_e1_rule():
+    """Stage test (E1) và disposable (NFR-17) dựng cùng tài khoản với dev: không tạo OIDC provider thứ hai."""
+    result = _synth_stage(SYNCSTREAM_STAGE="test")
+    assert result["oidc"] == 0
+    assert "syncstream-test-test-ivs-events" in result["rules"]
+
+
+def test_s303_dev_e1_rule_only_with_flag(synthesized_stacks):
+    result = _synth_stage(SYNCSTREAM_STAGE="dev", SYNCSTREAM_E1_TEST_EVENTS="1")
+    assert result["oidc"] == 1
+    assert "syncstream-dev-test-ivs-events" in result["rules"]
+
+
+def test_nfr07_api_scales_on_cpu_and_request_count(synthesized_stacks):
+    tpl = synthesized_stacks["app"]
+    policies = [r["Properties"]["TargetTrackingScalingPolicyConfiguration"]
+                for r in tpl.find_resources("AWS::ApplicationAutoScaling::ScalingPolicy").values()]
+    kinds = {p["PredefinedMetricSpecification"]["PredefinedMetricType"]: p["TargetValue"] for p in policies}
+    assert kinds["ECSServiceAverageCPUUtilization"] == 60
+    assert kinds["ALBRequestCountPerTarget"] == 2000
+    tpl.has_resource_properties("AWS::ApplicationAutoScaling::ScalableTarget", {"MinCapacity": 1, "MaxCapacity": 6})

@@ -25,6 +25,9 @@ _connection = None
 
 STREAM_TYPE = "IVS Stream State Change"
 RECORDING_TYPE = "IVS Recording State Change"
+# aws.ivs: sự kiện thật. syncstream.test: sự kiện giả lập của thực nghiệm E1 (SRS 8.1), gửi bằng PutEvents
+# qua rule riêng chỉ bật khi chạy thực nghiệm; cùng định dạng detail với sự kiện IVS thật.
+SOURCES = {"aws.ivs", "syncstream.test"}
 EVENTS = {
     STREAM_TYPE: {"Stream Start", "Stream End"},
     RECORDING_TYPE: {
@@ -290,7 +293,7 @@ def handler(event, context):
         "event_type": event_type, "event_name": action,
         "channel_arn": channel_arn, "session_id": None, "changed": [],
     }
-    if event.get("source") != "aws.ivs" or action not in EVENTS.get(event_type, set()):
+    if event.get("source") not in SOURCES or action not in EVENTS.get(event_type, set()):
         fields["message"] = "unknown_event"
         _log(fields)
         return fields

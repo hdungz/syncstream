@@ -321,6 +321,18 @@ def test_ignored_event_needs_no_database(dispatcher, monkeypatch, caplog, kind):
     assert json.loads(caplog.records[0].message)["session_id"] is None
 
 
+def test_e1_test_event_records_ended_session(session_row):
+    """E1 (SRS 8.1): buổi đã ENDED nhận một Recording End giả lập (source syncstream.test) thì chốt
+    RECORDED như sự kiện IVS thật."""
+    row = session_row
+    teacher_ends(row)
+    incoming = event(row.arn, "Recording End", prefix="test-recordings/e1/rec-01")
+    incoming["source"] = "syncstream.test"
+    row.dispatcher.handler(incoming, None)
+    final = snapshot(row)
+    assert (final["recording_status"], final["recording_prefix"]) == ("RECORDED", "test-recordings/e1/rec-01/")
+
+
 def test_database_url_overrides_all_settings(dispatcher, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://local:pass@localhost/db?sslmode=disable")
     monkeypatch.setenv("DB_PORT", "not-an-integer")

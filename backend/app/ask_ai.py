@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from .aws import AwsGateway
 from .db import repo
+from .db.session import release
 from .db.models import SessionRow
 from .models import AskIn, AskOut, Citation
 
@@ -137,6 +138,7 @@ def ask(db: Session, aws: AwsGateway, s: SessionRow, body: AskIn, frame: bytes |
     if not watching and not relevant:
         return AskOut(grounded=False)  # SRS 5.4 bước 3: không có đoạn phù hợp thì không gọi LLM
     sent = watching_nos | set(relevant_nos)
+    release(db)  # gọi Bedrock (tới 20 giây) không giữ kết nối DB
     started = time.monotonic()
     prompt = build_prompt(s, body, watching, relevant, has_frame=frame is not None)
     text, cited = parse_answer(aws.llm_json(SYSTEM_PROMPT, prompt, images=[frame] if frame else None))

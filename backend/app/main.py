@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 
+from .concurrency import ConcurrencyLimit
 from .routers import classes, modules, sessions
 
 app = FastAPI(
@@ -10,11 +11,14 @@ app = FastAPI(
     openapi_url="/api/openapi.json",
     docs_url="/api/docs",
 )
+app.add_middleware(ConcurrencyLimit)
 app.include_router(classes.router, prefix="/api")
 app.include_router(sessions.router, prefix="/api")
 app.include_router(modules.router, prefix="/api")
 
 
 @app.get("/healthz", include_in_schema=False)
-def healthz() -> dict:
+async def healthz() -> dict:
+    # async: chạy thẳng trên event loop, không xếp hàng sau các request đồng bộ đang chờ kết nối DB trong
+    # threadpool; nếu không, lúc quá tải health check của ALB hết giờ và ECS thay task đang chạy (k6 19/11).
     return {"ok": True}

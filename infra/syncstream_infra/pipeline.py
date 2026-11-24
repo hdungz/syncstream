@@ -121,7 +121,7 @@ class PipelineStack(cdk.Stack):
             targets=[targets.LambdaFunction(self.dispatcher, dead_letter_queue=self.dlq, retry_attempts=8,
                                             max_event_age=cdk.Duration.hours(2))],
         )
-        if CONFIG.stage == "test":
+        if CONFIG.stage == "test" or CONFIG.e1_test_events:
             events.Rule(
                 self, "TestIvsEvents",
                 rule_name=f"{prefix}-test-ivs-events",
@@ -611,59 +611,63 @@ class PipelineStack(cdk.Stack):
         self.dashboard.add_widgets(*data_widgets)
 
         # --- S2.11: GitHub Actions OIDC role (Kiến trúc mục 5.3) ---
-        github_oidc = iam.OpenIdConnectProvider(
-            self, "GithubOidcProvider",
-            url="https://token.actions.githubusercontent.com", client_ids=["sts.amazonaws.com"],
-        )
-        self.github_deploy_role = iam.Role(
-            self, "GithubDeployRole",
-            role_name=f"{prefix}-github-deploy",
-            description="Role CI/CD GitHub Actions (OIDC) chi cho nhanh main, cam sua IAM va xoa du lieu",
-            max_session_duration=cdk.Duration.hours(1),
-            assumed_by=iam.FederatedPrincipal(
-                github_oidc.open_id_connect_provider_arn,
-                conditions={
-                    "StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"},
-                    # Nhận cả dạng sub cũ và dạng immutable (repo đang bật), vẫn chỉ nhánh main.
-                    "StringLike": {"token.actions.githubusercontent.com:sub": [
-                        f"repo:{CONFIG.github_repo_immutable}:ref:refs/heads/main",
-                        f"repo:{CONFIG.github_repo}:ref:refs/heads/main",
-                    ]},
-                },
-                assume_role_action="sts:AssumeRoleWithWebIdentity",
-            ),
-        )
-        self.github_deploy_role.add_to_policy(iam.PolicyStatement(
-            sid="AllowAssumeCdkBootstrapRoles",
-            actions=["sts:AssumeRole"],
-            resources=[f"arn:aws:iam::{self.account}:role/cdk-hnb659fds-*-{self.account}-{self.region}"],
-        ))
-        # Workflow đọc public key IVS từ template của stack Data (file .pem không commit).
-        self.github_deploy_role.add_to_policy(iam.PolicyStatement(
-            sid="AllowReadDataStackTemplate",
-            actions=["cloudformation:GetTemplate"],
-            resources=[f"arn:aws:cloudformation:{self.region}:{self.account}:stack/{CONFIG.prefix}-Data/*"],
-        ))
-        self.github_deploy_role.add_to_policy(iam.PolicyStatement(
-            sid="AllowUpdateApplicationArtifacts",
-            actions=[
-                "ecr:GetAuthorizationToken", "ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer",
-                "ecr:BatchGetImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
-                "ecr:CompleteLayerUpload", "ecr:PutImage", "ecs:RegisterTaskDefinition",
-                "ecs:UpdateService", "ecs:DescribeServices", "ecs:DescribeTaskDefinition",
-                "lambda:UpdateFunctionCode", "lambda:GetFunction", "lambda:GetFunctionConfiguration",
-            ],
-            resources=["*"],
-        ))
-        self.github_deploy_role.add_to_policy(iam.PolicyStatement(
-            sid="DenyModifyIamAndDeleteData",
-            effect=iam.Effect.DENY,
-            actions=[
-                "iam:Create*", "iam:Delete*", "iam:Put*", "iam:Update*", "iam:Attach*", "iam:Detach*",
-                "s3:DeleteBucket", "rds:DeleteDBInstance", "rds:DeleteDBCluster",
-            ],
-            resources=["*"],
-        ))
+        # Mỗi tài khoản chỉ có một OIDC provider cho mỗi URL: chỉ stage dev tạo provider và role deploy,
+        # stage khác (test cho E1, disposable cho NFR-17) dựng cùng tài khoản thì bỏ qua để không trùng.
+        self.github_deploy_role = None
+        if CONFIG.stage == "dev":
+            github_oidc = iam.OpenIdConnectProvider(
+                self, "GithubOidcProvider",
+                url="https://token.actions.githubusercontent.com", client_ids=["sts.amazonaws.com"],
+            )
+            self.github_deploy_role = iam.Role(
+                self, "GithubDeployRole",
+                role_name=f"{prefix}-github-deploy",
+                description="Role CI/CD GitHub Actions (OIDC) chi cho nhanh main, cam sua IAM va xoa du lieu",
+                max_session_duration=cdk.Duration.hours(1),
+                assumed_by=iam.FederatedPrincipal(
+                    github_oidc.open_id_connect_provider_arn,
+                    conditions={
+                        "StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"},
+                        # Nhận cả dạng sub cũ và dạng immutable (repo đang bật), vẫn chỉ nhánh main.
+                        "StringLike": {"token.actions.githubusercontent.com:sub": [
+                            f"repo:{CONFIG.github_repo_immutable}:ref:refs/heads/main",
+                            f"repo:{CONFIG.github_repo}:ref:refs/heads/main",
+                        ]},
+                    },
+                    assume_role_action="sts:AssumeRoleWithWebIdentity",
+                ),
+            )
+            self.github_deploy_role.add_to_policy(iam.PolicyStatement(
+                sid="AllowAssumeCdkBootstrapRoles",
+                actions=["sts:AssumeRole"],
+                resources=[f"arn:aws:iam::{self.account}:role/cdk-hnb659fds-*-{self.account}-{self.region}"],
+            ))
+            # Workflow đọc public key IVS từ template của stack Data (file .pem không commit).
+            self.github_deploy_role.add_to_policy(iam.PolicyStatement(
+                sid="AllowReadDataStackTemplate",
+                actions=["cloudformation:GetTemplate"],
+                resources=[f"arn:aws:cloudformation:{self.region}:{self.account}:stack/{CONFIG.prefix}-Data/*"],
+            ))
+            self.github_deploy_role.add_to_policy(iam.PolicyStatement(
+                sid="AllowUpdateApplicationArtifacts",
+                actions=[
+                    "ecr:GetAuthorizationToken", "ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer",
+                    "ecr:BatchGetImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
+                    "ecr:CompleteLayerUpload", "ecr:PutImage", "ecs:RegisterTaskDefinition",
+                    "ecs:UpdateService", "ecs:DescribeServices", "ecs:DescribeTaskDefinition",
+                    "lambda:UpdateFunctionCode", "lambda:GetFunction", "lambda:GetFunctionConfiguration",
+                ],
+                resources=["*"],
+            ))
+            self.github_deploy_role.add_to_policy(iam.PolicyStatement(
+                sid="DenyModifyIamAndDeleteData",
+                effect=iam.Effect.DENY,
+                actions=[
+                    "iam:Create*", "iam:Delete*", "iam:Put*", "iam:Update*", "iam:Attach*", "iam:Detach*",
+                    "s3:DeleteBucket", "rds:DeleteDBInstance", "rds:DeleteDBCluster",
+                ],
+                resources=["*"],
+            ))
 
         cdk.CfnOutput(self, "DispatcherName", value=self.dispatcher.function_name)
         cdk.CfnOutput(self, "DispatcherDlqUrl", value=self.dlq.queue_url)
@@ -681,4 +685,5 @@ class PipelineStack(cdk.Stack):
         cdk.CfnOutput(self, "ReconcilerName", value=self.reconciler.function_name)
         cdk.CfnOutput(self, "AlertsTopicArn", value=self.alerts_topic.topic_arn)
         cdk.CfnOutput(self, "DashboardName", value=self.dashboard.dashboard_name)
-        cdk.CfnOutput(self, "GithubDeployRoleArn", value=self.github_deploy_role.role_arn)
+        if self.github_deploy_role is not None:
+            cdk.CfnOutput(self, "GithubDeployRoleArn", value=self.github_deploy_role.role_arn)

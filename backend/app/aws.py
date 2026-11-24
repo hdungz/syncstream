@@ -20,6 +20,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from fastapi import Depends
 
+CHANNEL_CACHE_SIZE = 1000
+
 
 @dataclass(frozen=True)
 class ChannelInfo:
@@ -39,6 +41,10 @@ class AwsGateway:
         self._playback_key: ec.EllipticCurvePrivateKey | None = None
         self._cloudfront_key: rsa.RSAPrivateKey | None = None
         self._names: OrderedDict[str, tuple[float, str]] = OrderedDict()
+        # playbackUrl và ingestEndpoint của một kênh IVS không đổi suốt đời kênh: nhớ trong task để /playback và
+        # /broadcast không gọi GetChannel mỗi lần học sinh vào (đo 20/11: 400 người xem làm IVS trả
+        # TooManyRequestsException, 0,72% request lỗi 502).
+        self._channels: OrderedDict[str, ChannelInfo] = OrderedDict()
 
     def _client(self, service: str) -> Any:
         # FastAPI sync routes run in threads; serialize lazy client creation.
@@ -46,7 +52,7 @@ class AwsGateway:
             if service not in self._clients:
                 self._clients[service] = boto3.client(
                     service, region_name=os.getenv("AWS_REGION_NAME", "ap-south-1"),
-                    config=Config(connect_timeout=5, read_timeout=10,
+                    config=Config(connect_timeout=5, read_timeout=10, max_pool_connections=50,
                                   retries={"mode": "standard", "total_max_attempts": 3}),
                 )
             return self._clients[service]
@@ -66,12 +72,26 @@ class AwsGateway:
             recordingConfigurationArn=os.environ["IVS_RECORDING_CONFIG_ARN"],
             tags=self._tags(session_id, class_id),
         )
-        return ChannelInfo.from_response(result["channel"])
+        return self._remember(ChannelInfo.from_response(result["channel"]))
+
+    def _remember(self, channel: ChannelInfo) -> ChannelInfo:
+        with self._lock:
+            self._channels[channel.arn] = channel
+            self._channels.move_to_end(channel.arn)
+            while len(self._channels) > CHANNEL_CACHE_SIZE:
+                self._channels.popitem(last=False)
+        return channel
 
     def get_channel(self, arn: str) -> ChannelInfo:
-        return ChannelInfo.from_response(self._client("ivs").get_channel(arn=arn)["channel"])
+        with self._lock:
+            cached = self._channels.get(arn)
+        if cached:
+            return cached
+        return self._remember(ChannelInfo.from_response(self._client("ivs").get_channel(arn=arn)["channel"]))
 
     def delete_channel(self, arn: str) -> None:
+        with self._lock:
+            self._channels.pop(arn, None)
         client = self._client("ivs")
         try:
             client.delete_channel(arn=arn)
@@ -215,7 +235,7 @@ class AwsGateway:
                 self._clients["bedrock-runtime"] = boto3.client(
                     "bedrock-runtime", region_name=os.getenv("AWS_REGION_NAME", "ap-south-1"),
                     # CloudFront cắt request sau 30 giây: một lần gọi, tối đa 20 giây, lỗi thì trả hits như cũ.
-                    config=Config(connect_timeout=5, read_timeout=20,
+                    config=Config(connect_timeout=5, read_timeout=20, max_pool_connections=50,
                                   retries={"mode": "standard", "total_max_attempts": 1}),
                 )
             client = self._clients["bedrock-runtime"]

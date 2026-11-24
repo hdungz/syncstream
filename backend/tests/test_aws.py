@@ -75,7 +75,7 @@ def test_provisioning_names_tags_and_client_reuse(gateway):
     assert clients["ivs"].calls == [
         ("create_channel", {"name": f"ss-{sid}", "latencyMode": "LOW", "type": "BASIC", "authorized": True,
                             "recordingConfigurationArn": "arn:local:recording", "tags": tags}),
-        ("get_channel", {"arn": channel["arn"]}), ("delete_channel", {"arn": channel["arn"]}),
+        ("delete_channel", {"arn": channel["arn"]}),  # get_channel lấy từ cache của create_channel
     ]
     assert clients["ivschat"].calls == [
         ("create_room", {"name": f"ss-{sid}", "loggingConfigurationIdentifiers": ["arn:local:logging"],
@@ -83,6 +83,18 @@ def test_provisioning_names_tags_and_client_reuse(gateway):
     ]
     assert [name for name, _ in created] == ["ivs", "ivschat"]
     assert all(kwargs["region_name"] == "ap-south-1" for _, kwargs in created)
+
+
+def test_get_channel_cached_until_delete(gateway):
+    gateway, clients, _ = gateway
+    channel = {"arn": "arn:local:channel", "playbackUrl": "https://playback.example/live.m3u8",
+               "ingestEndpoint": "ingest.example"}
+    clients["ivs"].responses.update(get_channel={"channel": channel}, delete_channel={})
+    for _ in range(3):
+        assert gateway.get_channel(channel["arn"]) == ChannelInfo.from_response(channel)
+    gateway.delete_channel(channel["arn"])
+    gateway.get_channel(channel["arn"])
+    assert [name for name, _ in clients["ivs"].calls] == ["get_channel", "delete_channel", "get_channel"]
 
 
 def test_stream_key_list_then_get(gateway):

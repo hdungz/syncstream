@@ -18,6 +18,9 @@ class Config:
     project: str = "syncstream"
     # Tiền tố tên stack và tài nguyên. Môi trường khác (vd. test cho E1, disposable cho S3.09) thì đổi stage.
     stage: str = os.environ.get("SYNCSTREAM_STAGE", "dev")
+    # Rule nhận sự kiện giả lập E1 (source syncstream.test, SRS 8.1). Luôn bật ở stage test; stage khác chỉ bật
+    # khi đặt SYNCSTREAM_E1_TEST_EVENTS=1 lúc deploy (chạy E1 trên dev), deploy lại không có biến này thì rule bị gỡ.
+    e1_test_events: bool = os.environ.get("SYNCSTREAM_E1_TEST_EVENTS") == "1"
 
     # Cấu hình LLM dùng chung cho Lambda summarize (và ask ở giai đoạn 3).
     # Bedrock Claude Haiku 4.5 qua inference profile global (13/11/2026, form use case Anthropic đã được duyệt).

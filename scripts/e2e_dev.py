@@ -315,6 +315,8 @@ def cleanup():
             print("deleted user", who)
         except idp.exceptions.UserNotFoundException:
             pass
+    st.pop("users", None)  # không để setup lần sau tưởng tài khoản cũ còn tồn tại
+    save(st)
 
 
 def main():

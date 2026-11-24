@@ -77,6 +77,9 @@ class AppStack(cdk.Stack):
                 "AWS_REGION_NAME": self.region,
                 "DB_HOST": db.db_instance_endpoint_address,
                 "DB_NAME": "syncstream",
+                # 6 task × 8 kết nối = 48, cộng Lambda vẫn dưới max_connections 79 của db.t4g.micro (đo 20/11).
+                # Cũng là số request mỗi task xử lý cùng lúc (backend/app/concurrency.py).
+                "DB_POOL_SIZE": "5", "DB_MAX_OVERFLOW": "3", "DB_POOL_TIMEOUT": "10",
                 "RECORDINGS_BUCKET": recordings.bucket_name,
                 "COGNITO_USER_POOL_ID": user_pool.user_pool_id,
                 "COGNITO_CLIENT_ID": web_client.user_pool_client_id,
@@ -147,8 +150,9 @@ class AppStack(cdk.Stack):
             min_healthy_percent=100, max_healthy_percent=200,
             health_check_grace_period=cdk.Duration.seconds(30),
         )
-        # Target tracking CPU 60%, 1–3 task (NFR-07). Dữ liệu nằm ở RDS nên các task không cần chung bộ nhớ.
-        scaling = self.api.auto_scale_task_count(min_capacity=1, max_capacity=3)
+        # Target tracking CPU 60% và số request, 1–6 task (NFR-07; 800 người xem giờ cao điểm cần khoảng 270 request/giây,
+        # 1 task 0,25 vCPU chịu khoảng 50, docs/luu-luong-va-chi-phi.md). Dữ liệu nằm ở RDS nên task không cần chung bộ nhớ.
+        scaling = self.api.auto_scale_task_count(min_capacity=1, max_capacity=6)
         scaling.scale_on_cpu_utilization("Cpu60", target_utilization_percent=60,
                                          scale_in_cooldown=cdk.Duration.seconds(120), scale_out_cooldown=cdk.Duration.seconds(60))
 
@@ -159,6 +163,12 @@ class AppStack(cdk.Stack):
                                            interval=cdk.Duration.seconds(15), healthy_threshold_count=2),
             deregistration_delay=cdk.Duration.seconds(15),
         )
+        # NFR-07: thêm co giãn theo số request mỗi task. k6 19/11: 400 người dùng ảo làm API nghẽn ở pool kết nối DB
+        # trong khi CPU chỉ 3–46%, nên chính sách CPU không bao giờ kích hoạt. 1 task (0,25 vCPU) chịu khoảng 50 request/giây
+        # với p95 < 500 ms; đặt mục tiêu 2000 request/phút mỗi task để thêm task trước khi chạm mức đó.
+        scaling.scale_on_request_count("Requests2000", requests_per_target=2000, target_group=self.target_group,
+                                       scale_in_cooldown=cdk.Duration.seconds(120),
+                                       scale_out_cooldown=cdk.Duration.seconds(60))
 
         # --- Web tĩnh (React build) trong bucket riêng tư, CloudFront đọc qua OAC ---
         web_bucket = s3.Bucket(
