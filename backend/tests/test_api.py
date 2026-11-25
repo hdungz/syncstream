@@ -456,6 +456,17 @@ def test_search_falls_back_to_hits_when_llm_fails(fake_aws):
     assert body["hits"][0]["chunk_no"] == 901
 
 
+def test_search_retries_once_and_sends_schema(fake_aws):
+    from app.search_ai import MOMENTS_SCHEMA
+
+    cid, _ = _seed_field_chunks()
+    fake_aws.llm.answers = ["xin lỗi, không có JSON",
+                            json_moments([{"session": "B1", "from": 901, "to": 901, "title": "t", "explanation": "e"}])]
+    body = client.get(f"/api/classes/{cid}/search", params={"q": "cường độ điện trường"}, headers=S).json()
+    assert body["ai_status"] == "ok" and len(body["moments"]) == 1
+    assert fake_aws.llm.schemas == [MOMENTS_SCHEMA, MOMENTS_SCHEMA]
+
+
 def test_search_llm_result_is_cached(fake_aws):
     cid, _ = _seed_field_chunks()
     fake_aws.llm.answer = json_moments([{"session": "B1", "from": 901, "to": 901, "title": "t", "explanation": "e"}])
@@ -525,6 +536,40 @@ def test_ask_returns_503_when_llm_fails(fake_aws):
     fake_aws.llm.error = TimeoutError("chậm")
     r = client.post(f"/api/sessions/{sid}/ask", json={"question": "đoạn này nói gì", "position_s": 0}, headers=S)
     assert r.status_code == 503
+
+
+def test_ask_sends_answer_schema_to_llm(fake_aws):
+    from app.ask_ai import ANSWER_SCHEMA
+
+    sid, _ = _ready_session()
+    fake_aws.llm.answer = json.dumps({"answer": None, "cited_chunks": []})
+    client.post(f"/api/sessions/{sid}/ask", json={"question": "đoạn này nói gì", "position_s": 0}, headers=S)
+    assert fake_aws.llm.schemas == [ANSWER_SCHEMA]
+
+
+def test_ask_retries_once_when_llm_output_is_unusable(fake_aws):
+    sid, chunks = _ready_session()
+    fake_aws.llm.answers = ['{"answer": "bị cắt giữa chừng',
+                            json.dumps({"answer": "Đoạn đầu giới thiệu bài.", "cited_chunks": [chunks[0]["no"]]})]
+    r = client.post(f"/api/sessions/{sid}/ask", json={"question": "đoạn này nói gì", "position_s": 0}, headers=S)
+    assert r.status_code == 200 and r.json()["grounded"]
+    assert len(fake_aws.llm.prompts) == 2
+
+
+def test_ask_gives_up_after_second_unusable_output(fake_aws):
+    sid, _ = _ready_session()
+    fake_aws.llm.answers = ["không có JSON", "vẫn không có JSON"]
+    r = client.post(f"/api/sessions/{sid}/ask", json={"question": "đoạn này nói gì", "position_s": 0}, headers=S)
+    assert r.status_code == 503
+    assert "chưa trả lời được" in r.json()["detail"]
+    assert len(fake_aws.llm.prompts) == 2
+
+
+def test_ask_does_not_retry_timeouts(fake_aws):
+    sid, _ = _ready_session()
+    fake_aws.llm.error = TimeoutError("chậm")
+    r = client.post(f"/api/sessions/{sid}/ask", json={"question": "đoạn này nói gì", "position_s": 0}, headers=S)
+    assert r.status_code == 503 and len(fake_aws.llm.prompts) == 1
 
 
 def test_ask_sends_current_frame_to_llm(fake_aws):

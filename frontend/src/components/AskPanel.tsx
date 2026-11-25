@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { Model } from "../api/client";
+import { AppError } from "../lib/errors";
 import { timestamp } from "../lib/format";
 import { Icon } from "./Icon";
 
@@ -106,9 +107,12 @@ export function AskPanel({
       setMessages((list) => list.slice(0, -1));
       setFailed({ text: question, at, frame: image });
       setError(
-        reason instanceof Error
-          ? reason.message
-          : "Chưa hỏi được, vui lòng thử lại.",
+        // 503 ở đây là trợ giảng chưa trả lời được câu này (LLM lỗi hoặc trả kết quả hỏng), không phải hệ thống bận.
+        reason instanceof AppError && reason.status === 503
+          ? "Trợ giảng chưa trả lời được câu này. Bạn bấm Hỏi lại nhé."
+          : reason instanceof Error
+            ? reason.message
+            : "Chưa hỏi được, vui lòng thử lại.",
       );
     } finally {
       setPending(false);

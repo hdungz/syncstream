@@ -185,6 +185,8 @@ def ask(session_id: UUID, body: AskIn, user: CurrentUser, db: Database, aws: Aws
     try:
         return ask_ai.ask(db, aws, s, body, frame)
     except Exception as exc:  # noqa: BLE001 - lỗi LLM (hết giờ, throttle, JSON sai) đều cho gửi lại
-        logger.warning("ask_llm_failed session=%s error=%s", session_id, type(exc).__name__)
+        # Lý do lỗi của LLM (bị cắt, không gọi tool, hết giờ, throttle) không chứa nội dung bài giảng.
+        logger.warning("ask_llm_failed session=%s error=%s detail=%s", session_id, type(exc).__name__,
+                       str(exc)[:200])
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
-                            "Trợ giảng đang bận, vui lòng hỏi lại sau ít giây") from None
+                            "Trợ giảng chưa trả lời được câu này, vui lòng hỏi lại") from None

@@ -120,8 +120,10 @@ class FakeLlm:
     def __init__(self):
         self.answer: str | None = None
         self.error: Exception | None = None
+        self.answers: list[str] = []
         self.prompts: list[str] = []
         self.images: list[list[bytes]] = []
+        self.schemas: list[dict | None] = []
 
 
 @pytest.fixture
@@ -133,11 +135,14 @@ def fake_aws(monkeypatch):
     gateway = FakeAws()
     gateway.llm = FakeLlm()
 
-    def llm_json(system, user, images=None):
+    def llm_json(system, user, images=None, schema=None):
         gateway.llm.prompts.append(user)
         gateway.llm.images.append(images or [])
+        gateway.llm.schemas.append(schema)
         if gateway.llm.error:
             raise gateway.llm.error
+        if gateway.llm.answers:  # lần lượt từng câu trả lời (thử gọi lại khi kết quả hỏng)
+            return gateway.llm.answers.pop(0)
         if gateway.llm.answer is None:
             raise RuntimeError("LLM_MODEL chưa đặt")
         return gateway.llm.answer

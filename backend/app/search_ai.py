@@ -7,13 +7,12 @@ không lấy từ chữ LLM viết, nên kết quả không thể dẫn tới th
 
 import json
 import logging
-import re
 import time
 from collections import OrderedDict
 from threading import Lock
 from uuid import UUID
 
-from .aws import AwsGateway
+from .aws import AwsGateway, llm_object
 from .models import SearchMoment
 
 logger = logging.getLogger(__name__)
@@ -32,10 +31,31 @@ Hãy chọn tối đa 5 khoảng thời gian mà bài giảng THẬT SỰ giản
 khóa. Bỏ qua chỗ chỉ nhắc lướt qua hoặc chỉ trùng chữ mà khác nghĩa. Mỗi khoảng gồm các đoạn liền nhau của CÙNG một \
 buổi. Xếp khoảng liên quan nhất lên đầu.
 
-Chỉ trả về một object JSON, không viết gì thêm:
+Gửi kết quả qua công cụ được cung cấp, dạng:
 {"moments": [{"session": "B1", "from": 12, "to": 14, "title": "tên ngắn của nội dung, tối đa 8 từ", \
 "explanation": "1–2 câu tiếng Việt: bài giảng nói gì về từ khóa ở đây"}]}
 Không có chỗ nào thật sự nói về từ khóa thì trả {"moments": []}. Chỉ dùng mã buổi và số đoạn có trong dữ liệu."""
+
+MOMENTS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "moments": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "session": {"type": "string", "description": "Mã buổi, ví dụ B1"},
+                    "from": {"type": "integer", "description": "Số đoạn đầu"},
+                    "to": {"type": "integer", "description": "Số đoạn cuối"},
+                    "title": {"type": "string", "description": "Tên ngắn, tối đa 8 từ"},
+                    "explanation": {"type": "string", "description": "1–2 câu: bài giảng nói gì về từ khóa"},
+                },
+                "required": ["session", "from", "to", "title", "explanation"],
+            },
+        },
+    },
+    "required": ["moments"],
+}
 
 
 def _clock(seconds: float) -> str:
@@ -61,12 +81,9 @@ def build_prompt(q: str, candidates: list[dict]) -> tuple[str, dict[str, dict]]:
     return "\n".join(lines), sessions
 
 
-def parse_moments(answer: str, sessions: dict[str, dict]) -> list[SearchMoment]:
-    """Đọc JSON của LLM và chỉ giữ khoảng hợp lệ: mã buổi có thật, from <= to, mọi đoạn trong khoảng đều đã gửi đi."""
-    match = re.search(r"\{.*\}", answer, re.DOTALL)
-    if not match:
-        raise ValueError("LLM không trả JSON")
-    items = json.loads(match.group(0)).get("moments") or []
+def parse_moments(data: dict, sessions: dict[str, dict]) -> list[SearchMoment]:
+    """Chỉ giữ khoảng hợp lệ: mã buổi có thật, from <= to, mọi đoạn trong khoảng đều đã gửi đi."""
+    items = data.get("moments") or []
     moments: list[SearchMoment] = []
     seen: set[tuple[str, int]] = set()
     for item in items:
@@ -117,7 +134,8 @@ def find_moments(aws: AwsGateway, class_id: UUID, q: str,
     prompt, sessions = build_prompt(q, candidates)
     started = time.monotonic()
     try:
-        moments = parse_moments(aws.llm_json(SYSTEM_PROMPT, prompt), sessions)
+        moments = parse_moments(llm_object(aws, SYSTEM_PROMPT, prompt, MOMENTS_SCHEMA, "moments",
+                                           log_name="search_llm"), sessions)
     except Exception as exc:  # noqa: BLE001 - mọi lỗi LLM đều chỉ làm mất phần moments, không làm hỏng tìm kiếm
         logger.warning(json.dumps({"message": "search_llm_failed", "class_id": str(class_id),
                                    "error": type(exc).__name__, "detail": str(exc)[:300]}, ensure_ascii=False))

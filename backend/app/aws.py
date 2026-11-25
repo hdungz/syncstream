@@ -2,6 +2,7 @@
 
 import base64
 import json
+import logging
 import os
 import time
 from collections import OrderedDict
@@ -20,7 +21,57 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from fastapi import Depends
 
+logger = logging.getLogger(__name__)
+
 CHANNEL_CACHE_SIZE = 1000
+LLM_TOOL = "gui_ket_qua"
+LLM_MAX_TOKENS = 2000
+# Lần đầu quá 9 giây thì không hỏi lại: mỗi lần tối đa 20 giây, CloudFront cắt request sau 30 giây.
+LLM_RETRY_BUDGET_S = 9
+
+
+class LlmOutputError(ValueError):
+    """LLM trả về nhưng không dùng được (bị cắt, không gọi tool, không có JSON hợp lệ); hỏi lại có thể được."""
+
+
+def parse_llm_json(text: str, key: str) -> dict:
+    """Object JSON đầu tiên trong `text` có khóa `key`.
+
+    Dự phòng cho câu trả lời dạng văn bản: bỏ qua chữ thừa hay dấu ngoặc nhọn trước JSON và chấp nhận xuống dòng
+    thật trong chuỗi (strict=False), thay vì cắt từ dấu `{` đầu tới dấu `}` cuối.
+    """
+    decoder = json.JSONDecoder(strict=False)
+    start = text.find("{")
+    while start != -1:
+        try:
+            value, _ = decoder.raw_decode(text, start)
+        except ValueError:
+            pass
+        else:
+            if isinstance(value, dict) and key in value:
+                return value
+        start = text.find("{", start + 1)
+    raise LlmOutputError("LLM không trả JSON hợp lệ")
+
+
+def llm_object(aws: "AwsGateway", system: str, user: str, schema: dict, key: str,
+               images: list[bytes] | None = None, log_name: str = "llm") -> dict:
+    """Gọi LLM có schema, đọc object kết quả; kết quả hỏng thì hỏi lại một lần nếu còn thời gian.
+
+    Chỉ hỏi lại khi LLM trả về mà không dùng được (`LlmOutputError`); hết giờ, bị giới hạn tần suất hay lỗi quyền
+    thì ném ngay để người gọi xử lý như cũ. Log chỉ ghi lý do, không ghi nội dung bài giảng hay câu trả lời.
+    """
+    started = monotonic()
+    for attempt in (1, 2):
+        try:
+            return parse_llm_json(aws.llm_json(system, user, images=images, schema=schema), key)
+        except LlmOutputError as exc:
+            logger.warning(json.dumps({"message": f"{log_name}_bad_output", "attempt": attempt,
+                                       "elapsed_s": round(monotonic() - started, 2), "detail": str(exc)[:200]},
+                                      ensure_ascii=False))
+            if attempt == 2 or monotonic() - started > LLM_RETRY_BUDGET_S:
+                raise
+    raise AssertionError("không tới được")
 
 
 @dataclass(frozen=True)
@@ -224,9 +275,15 @@ class AwsGateway:
                 self._names.popitem(last=False)
         return name
 
-    def llm_json(self, system: str, user: str, images: list[bytes] | None = None) -> str:
-        """Gọi LLM trên Bedrock (Converse) một lần, trả chuỗi trả lời. Model lấy từ `LLM_MODEL` (inference profile);
-        không đặt thì coi như tắt (chạy ở máy, kiểm thử). Lỗi để người gọi xử lý: tìm kiếm vẫn trả kết quả full-text."""
+    def llm_json(self, system: str, user: str, images: list[bytes] | None = None,
+                 schema: dict | None = None) -> str:
+        """Gọi LLM trên Bedrock (Converse) một lần, trả chuỗi JSON. Model lấy từ `LLM_MODEL` (inference profile);
+        không đặt thì coi như tắt (chạy ở máy, kiểm thử). Lỗi để người gọi xử lý: tìm kiếm vẫn trả kết quả full-text.
+
+        Có `schema` thì bắt model trả qua một tool có đúng schema đó (tool use, `toolChoice` chỉ định tool): Bedrock
+        giao object đã tách sẵn, không phải tự đọc JSON trong văn bản (ngày 25/11, 3/11 câu hỏi trợ giảng hỏng vì đọc
+        JSON từ văn bản). Câu trả lời bị cắt vì hết `maxTokens` thì báo `LlmOutputError` để người gọi hỏi lại.
+        """
         model = os.environ.get("LLM_MODEL")
         if not model:
             raise RuntimeError("LLM_MODEL chưa đặt")
@@ -239,15 +296,33 @@ class AwsGateway:
                                   retries={"mode": "standard", "total_max_attempts": 1}),
                 )
             client = self._clients["bedrock-runtime"]
+        extra: dict[str, Any] = {}
+        if schema:
+            extra["toolConfig"] = {
+                "tools": [{"toolSpec": {"name": LLM_TOOL, "description": "Gửi kết quả theo đúng cấu trúc yêu cầu.",
+                                        "inputSchema": {"json": schema}}}],
+                "toolChoice": {"tool": {"name": LLM_TOOL}},
+            }
         result = client.converse(
             modelId=model, system=[{"text": system}],
             messages=[{"role": "user", "content": [
                 *({"image": {"format": "jpeg", "source": {"bytes": image}}} for image in images or []),
                 {"text": user},
             ]}],
-            inferenceConfig={"temperature": 0.1, "maxTokens": 1200},
+            inferenceConfig={"temperature": 0.1, "maxTokens": LLM_MAX_TOKENS},
+            **extra,
         )
-        return "".join(part.get("text", "") for part in result["output"]["message"]["content"])
+        stop = result.get("stopReason")
+        if stop == "max_tokens":
+            raise LlmOutputError("câu trả lời bị cắt vì hết maxTokens")
+        content = result["output"]["message"]["content"]
+        if schema:
+            for part in content:
+                tool = part.get("toolUse")
+                if tool and tool.get("name") == LLM_TOOL and isinstance(tool.get("input"), dict):
+                    return json.dumps(tool["input"], ensure_ascii=False)
+            raise LlmOutputError(f"model không gọi tool (stopReason={stop})")
+        return "".join(part.get("text", "") for part in content)
 
 
     # --- Bucket tài liệu (S3: Modules, bài nộp). Không phải bucket ghi hình (Kiến trúc 5.3). ---

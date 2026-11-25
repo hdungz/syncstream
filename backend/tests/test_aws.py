@@ -209,3 +209,69 @@ def test_display_name_cache_bounded(gateway):
         gateway.display_name(f"username-{i}")
     assert len(gateway._names) == 256
     assert "username-0" not in gateway._names
+
+
+# --- LLM trên Bedrock: bắt trả qua tool có schema (25/11: trợ giảng hỏng 3/11 câu vì đọc JSON từ văn bản) ---
+
+SCHEMA = {"type": "object", "properties": {"answer": {"type": ["string", "null"]}}, "required": ["answer"]}
+
+
+@pytest.fixture
+def bedrock(monkeypatch):
+    fake = FakeClient()
+    monkeypatch.setattr(boto3, "client", lambda name, **kwargs: fake)
+    monkeypatch.setenv("LLM_MODEL", "global.anthropic.claude-haiku-4-5-20251001-v1:0")
+    return AwsGateway(), fake
+
+
+def tool_reply(payload, stop="tool_use", name=aws.LLM_TOOL):
+    return {"stopReason": stop, "output": {"message": {"role": "assistant", "content": [
+        {"text": "Mình gửi kết quả:"}, {"toolUse": {"toolUseId": "t1", "name": name, "input": payload}}]}}}
+
+
+def test_llm_json_forces_the_schema_tool_and_returns_its_input(bedrock):
+    gateway, client = bedrock
+    client.responses["converse"] = tool_reply({"answer": 'Có "dấu ngoặc kép"\nvà xuống dòng {x}'})
+    text = gateway.llm_json("hệ thống", "câu hỏi", schema=SCHEMA)
+    assert json.loads(text) == {"answer": 'Có "dấu ngoặc kép"\nvà xuống dòng {x}'}
+    request = client.calls[0][1]
+    assert request["toolConfig"]["toolChoice"] == {"tool": {"name": aws.LLM_TOOL}}
+    assert request["toolConfig"]["tools"][0]["toolSpec"]["inputSchema"] == {"json": SCHEMA}
+    assert request["inferenceConfig"]["maxTokens"] == aws.LLM_MAX_TOKENS
+
+
+@pytest.mark.parametrize("reply", [
+    tool_reply({"answer": "bị cắt"}, stop="max_tokens"),
+    {"stopReason": "end_turn", "output": {"message": {"content": [{"text": '{"answer": "không gọi tool"}'}]}}},
+    tool_reply({"answer": "tool khác"}, name="khac"),
+])
+def test_llm_json_reports_unusable_output(bedrock, reply):
+    gateway, client = bedrock
+    client.responses["converse"] = reply
+    with pytest.raises(aws.LlmOutputError):
+        gateway.llm_json("hệ thống", "câu hỏi", schema=SCHEMA)
+
+
+def test_llm_json_without_schema_returns_text(bedrock):
+    gateway, client = bedrock
+    client.responses["converse"] = {"stopReason": "end_turn",
+                                    "output": {"message": {"content": [{"text": "xin chào"}]}}}
+    assert gateway.llm_json("hệ thống", "câu hỏi") == "xin chào"
+    assert "toolConfig" not in client.calls[0][1]
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ('{"answer": "a", "cited_chunks": [1]}', {"answer": "a", "cited_chunks": [1]}),
+    # Chữ thừa có ngoặc nhọn trước JSON: cách cũ cắt từ "{" đầu tiên nên hỏng.
+    ('Công thức {E = kq/r²}. Kết quả: {"answer": "b", "cited_chunks": []} xong.', {"answer": "b", "cited_chunks": []}),
+    # Xuống dòng thật trong chuỗi: json.loads mặc định (strict) từ chối.
+    ('```json\n{"answer": "dòng 1\ndòng 2", "cited_chunks": [2]}\n```', {"answer": "dòng 1\ndòng 2", "cited_chunks": [2]}),
+])
+def test_parse_llm_json_tolerates_text_around_and_raw_newlines(text, expected):
+    assert aws.parse_llm_json(text, "cited_chunks") == expected
+
+
+@pytest.mark.parametrize("text", ["", "không có JSON", '{"answer": "bị cắt', '{"khac": 1}'])
+def test_parse_llm_json_rejects_unusable_text(text):
+    with pytest.raises(aws.LlmOutputError):
+        aws.parse_llm_json(text, "cited_chunks")

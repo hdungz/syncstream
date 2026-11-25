@@ -13,7 +13,7 @@ import re
 import time
 from sqlalchemy.orm import Session
 
-from .aws import AwsGateway
+from .aws import AwsGateway, llm_object
 from .db import repo
 from .db.session import release
 from .db.models import SessionRow
@@ -50,7 +50,19 @@ mốc thời gian trong câu trả lời: hệ thống tự hiện dẫn nguồn
 trích các đoạn "Đang xem" tương ứng với lúc đó.
 - Bài giảng không có thông tin để trả lời thì đặt "answer": null.
 
-Chỉ trả về một object JSON: {"answer": "…", "cited_chunks": [12, 13]} hoặc {"answer": null, "cited_chunks": []}"""
+Gửi kết quả qua công cụ được cung cấp: {"answer": "…", "cited_chunks": [12, 13]} hoặc \
+{"answer": null, "cited_chunks": []}."""
+
+ANSWER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "answer": {"type": ["string", "null"],
+                   "description": "Câu trả lời tiếng Việt; null nếu bài giảng không có thông tin."},
+        "cited_chunks": {"type": "array", "items": {"type": "integer"},
+                         "description": "Mã đoạn làm căn cứ, chỉ dùng mã có trong dữ liệu."},
+    },
+    "required": ["answer", "cited_chunks"],
+}
 
 
 def _clock(seconds: float) -> str:
@@ -101,11 +113,7 @@ def build_prompt(s: SessionRow, body: AskIn, watching: list, relevant: list, has
     return "\n".join(lines)
 
 
-def parse_answer(answer: str) -> tuple[str | None, list[int]]:
-    match = re.search(r"\{.*\}", answer, re.DOTALL)
-    if not match:
-        raise ValueError("LLM không trả JSON")
-    data = json.loads(match.group(0))
+def parse_answer(data: dict) -> tuple[str | None, list[int]]:
     text = data.get("answer")
     text = " ".join(str(text).split()) if isinstance(text, str) and text.strip() else None
     cited = []
@@ -141,7 +149,8 @@ def ask(db: Session, aws: AwsGateway, s: SessionRow, body: AskIn, frame: bytes |
     release(db)  # gọi Bedrock (tới 20 giây) không giữ kết nối DB
     started = time.monotonic()
     prompt = build_prompt(s, body, watching, relevant, has_frame=frame is not None)
-    text, cited = parse_answer(aws.llm_json(SYSTEM_PROMPT, prompt, images=[frame] if frame else None))
+    text, cited = parse_answer(llm_object(aws, SYSTEM_PROMPT, prompt, ANSWER_SCHEMA, "cited_chunks",
+                                          images=[frame] if frame else None, log_name="ask_llm"))
     valid = sorted({no for no in cited if no in sent})
     logger.info(json.dumps({"message": "ask_llm", "session_id": str(s.id), "watching": len(watching),
                             "relevant": len(relevant), "frame_bytes": len(frame or b""), "cited": len(valid), "answered": bool(text),
