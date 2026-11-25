@@ -8,6 +8,7 @@ import {
 import type { MediaPlayer } from "amazon-ivs-player";
 import { usePlayback } from "../hooks/usePlayback";
 import { fetchPlaylist, stitchFragments } from "../lib/hlsStitch";
+import { QualityMenu, applySavedQuality } from "./QualityMenu";
 import { ErrorNotice } from "./Feedback";
 import { PlayerPlaceholder } from "./LivePlayer";
 
@@ -36,6 +37,8 @@ export const ReplayPlayer = forwardRef<
   // Nguồn phát: playlist nối mọi mảnh (blob URL) khi buổi có nhiều mảnh, ngược lại playlist của mảnh đầu.
   const [source, setSource] = useState<{ url: string; stitched: boolean }>();
   const [fragmentNotice, setFragmentNotice] = useState("");
+  const [active, setActive] = useState<MediaPlayer>();
+  const [qualityRevision, setQualityRevision] = useState(0);
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerRef = useRef<MediaPlayer>();
   const pendingSeek = useRef<number | undefined>(startAt);
@@ -150,7 +153,15 @@ export const ReplayPlayer = forwardRef<
         player.addEventListener(ivs.PlayerEventType.TIME_UPDATE, () => {
           if (!disposed && player) onTimeRef.current?.(player.getPosition());
         });
+        player.addEventListener(ivs.PlayerEventType.QUALITY_CHANGED, () => {
+          if (!disposed) setQualityRevision((n) => n + 1);
+        });
+        setActive(player);
         player.addEventListener(ivs.PlayerState.READY, () => {
+          if (!disposed && player) {
+            applySavedQuality(player);
+            setQualityRevision((n) => n + 1);
+          }
           const seconds = pendingSeek.current;
           if (seconds !== undefined && player) {
             pendingSeek.current = undefined;
@@ -167,6 +178,7 @@ export const ReplayPlayer = forwardRef<
       disposed = true;
       player?.delete();
       playerRef.current = undefined;
+      setActive(undefined);
     };
   }, [url, stitched, firstUrl]);
 
@@ -192,6 +204,9 @@ export const ReplayPlayer = forwardRef<
           preload="metadata"
           aria-label="Bản ghi buổi học"
         />
+      </div>
+      <div className="replay-toolbar">
+        <QualityMenu player={active} revision={qualityRevision} />
       </div>
       {fragmentNotice && (
         <p className="notice" role="status">

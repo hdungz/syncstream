@@ -24,6 +24,11 @@ from fastapi import Depends
 logger = logging.getLogger(__name__)
 
 CHANNEL_CACHE_SIZE = 1000
+# NFR-19: kênh chuyển mã ra nhiều mức (720p, 480p, 360p, 160p, chỉ âm thanh) để người xem mạng yếu tự hạ chất lượng;
+# mỗi người xem bị tính theo mức mình nhận. Preset tiết kiệm băng thông hợp với bài giảng (slide, người nói).
+# BASIC (một mức, rẻ phí nhận luồng hơn) vẫn đặt lại được bằng biến môi trường, không cần sửa code.
+CHANNEL_TYPE = "ADVANCED_HD"
+CHANNEL_PRESET = "CONSTRAINED_BANDWIDTH_DELIVERY"
 LLM_TOOL = "gui_ket_qua"
 LLM_MAX_TOKENS = 2000
 # Lần đầu quá 9 giây thì không hỏi lại: mỗi lần tối đa 20 giây, CloudFront cắt request sau 30 giây.
@@ -117,11 +122,17 @@ class AwsGateway:
             "created_at": str(int(time.time())),
         }
 
+    @staticmethod
+    def _channel_type() -> dict[str, str]:
+        kind = os.getenv("IVS_CHANNEL_TYPE", CHANNEL_TYPE)
+        # preset chỉ hợp lệ với ADVANCED_*; gửi kèm BASIC hay STANDARD thì IVS báo lỗi.
+        return {"type": kind, "preset": CHANNEL_PRESET} if kind.startswith("ADVANCED") else {"type": kind}
+
     def create_channel(self, session_id: UUID, class_id: UUID) -> ChannelInfo:
         result = self._client("ivs").create_channel(
-            name=f"ss-{session_id}", latencyMode="LOW", type="BASIC", authorized=True,
+            name=f"ss-{session_id}", latencyMode="LOW", authorized=True,
             recordingConfigurationArn=os.environ["IVS_RECORDING_CONFIG_ARN"],
-            tags=self._tags(session_id, class_id),
+            tags=self._tags(session_id, class_id), **self._channel_type(),
         )
         return self._remember(ChannelInfo.from_response(result["channel"]))
 

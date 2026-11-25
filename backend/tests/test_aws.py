@@ -73,8 +73,9 @@ def test_provisioning_names_tags_and_client_reuse(gateway):
 
     assert clients["ivschat"].calls[0][1]["tags"]["created_at"] == created_at
     assert clients["ivs"].calls == [
-        ("create_channel", {"name": f"ss-{sid}", "latencyMode": "LOW", "type": "BASIC", "authorized": True,
-                            "recordingConfigurationArn": "arn:local:recording", "tags": tags}),
+        ("create_channel", {"name": f"ss-{sid}", "latencyMode": "LOW", "authorized": True,
+                            "recordingConfigurationArn": "arn:local:recording", "tags": tags,
+                            "type": "ADVANCED_HD", "preset": "CONSTRAINED_BANDWIDTH_DELIVERY"}),
         ("delete_channel", {"arn": channel["arn"]}),  # get_channel lấy từ cache của create_channel
     ]
     assert clients["ivschat"].calls == [
@@ -275,3 +276,19 @@ def test_parse_llm_json_tolerates_text_around_and_raw_newlines(text, expected):
 def test_parse_llm_json_rejects_unusable_text(text):
     with pytest.raises(aws.LlmOutputError):
         aws.parse_llm_json(text, "cited_chunks")
+
+
+@pytest.mark.parametrize(("env", "expected"), [
+    (None, {"type": "ADVANCED_HD", "preset": "CONSTRAINED_BANDWIDTH_DELIVERY"}),
+    ("BASIC", {"type": "BASIC"}),  # quay về một mức không cần sửa code; BASIC không nhận preset
+    ("ADVANCED_SD", {"type": "ADVANCED_SD", "preset": "CONSTRAINED_BANDWIDTH_DELIVERY"}),
+])
+def test_channel_type_is_transcoded_by_default(gateway, monkeypatch, env, expected):
+    gateway, clients, _ = gateway
+    if env:
+        monkeypatch.setenv("IVS_CHANNEL_TYPE", env)
+    channel = {"arn": "arn:local:channel", "playbackUrl": "https://p.example/live.m3u8", "ingestEndpoint": "i.example"}
+    clients["ivs"].responses["create_channel"] = {"channel": channel}
+    gateway.create_channel(uuid4(), uuid4())
+    request = clients["ivs"].calls[0][1]
+    assert {k: request[k] for k in ("type", "preset") if k in request} == expected

@@ -3,6 +3,7 @@ import type { MediaPlayer } from "amazon-ivs-player";
 import { usePlayback } from "../hooks/usePlayback";
 import { ErrorNotice } from "./Feedback";
 import { Icon } from "./Icon";
+import { QualityMenu, applySavedQuality } from "./QualityMenu";
 
 function IvsVideo({ url, online }: { url: string; online: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -14,6 +15,8 @@ function IvsVideo({ url, online }: { url: string; online: boolean }) {
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(true);
   const [volume, setVolume] = useState(1);
+  const [active, setActive] = useState<MediaPlayer>();
+  const [qualityRevision, setQualityRevision] = useState(0);
   useEffect(() => {
     urlRef.current = url;
     playerRef.current?.load(url);
@@ -47,6 +50,17 @@ function IvsVideo({ url, online }: { url: string; online: boolean }) {
         player.attachHTMLVideoElement(videoRef.current);
         player.setAutoplay(true);
         player.setMuted(true);
+        // NFR-21: sau mỗi lần giật thì nhảy về sát trực tiếp, độ trễ không cộng dồn suốt buổi học.
+        player.setRebufferToLive(true);
+        player.addEventListener(ivs.PlayerState.READY, () => {
+          if (disposed || !player) return;
+          applySavedQuality(player);
+          setQualityRevision((n) => n + 1);
+        });
+        player.addEventListener(ivs.PlayerEventType.QUALITY_CHANGED, () => {
+          if (!disposed) setQualityRevision((n) => n + 1);
+        });
+        setActive(player);
         player.addEventListener(ivs.PlayerEventType.ERROR, () => {
           if (!disposed)
             setError(
@@ -69,6 +83,7 @@ function IvsVideo({ url, online }: { url: string; online: boolean }) {
       disposed = true;
       player?.delete();
       playerRef.current = undefined;
+      setActive(undefined);
     };
   }, [revision]);
 
@@ -152,6 +167,7 @@ function IvsVideo({ url, online }: { url: string; online: boolean }) {
             aria-label="Âm lượng"
           />
           <span className="live-controls-spacer" />
+          <QualityMenu player={active} revision={qualityRevision} />
           <button
             type="button"
             onClick={toggleFullscreen}
