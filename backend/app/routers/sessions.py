@@ -99,6 +99,7 @@ def end_session(session_id: UUID, user: CurrentUser, db: Database, aws: Aws) -> 
 @router.get("/{session_id}/playback", summary="URL phát trực tiếp kèm token, hoặc URL xem lại kèm signed cookie")
 def get_playback(session_id: UUID, user: CurrentUser, db: Database, aws: Aws, response: Response) -> PlaybackOut:
     s, _ = get_session_for(db, user, session_id)
+    prefixes = repo.recording_prefixes(db, s.id) if s.recording_status == RecordingStatus.RECORDED else []
     release(db)  # GetChannel và ký token không cần giữ kết nối DB
     if s.session_status == SessionStatus.LIVE:
         if not s.channel_arn:
@@ -117,10 +118,11 @@ def get_playback(session_id: UUID, user: CurrentUser, db: Database, aws: Aws, re
                 raise ValueError("Thiếu ARN kênh hoặc đường dẫn bản ghi")
             account_id, channel_id = match.groups()
             channel_prefix = f"ivs/v1/{account_id}/{channel_id}/"
-            recording_prefix = s.recording_prefix
-            if (not recording_prefix.startswith(channel_prefix) or ".." in recording_prefix.split("/")
-                    or not recording_prefix.endswith("/")):
-                raise ValueError("Đường dẫn bản ghi không thuộc thư mục kênh")
+            # Mảnh đầu tiên luôn là recording_prefix; buổi cũ chưa có session_recordings thì chỉ có mảnh này.
+            fragments = [s.recording_prefix, *(p for p in prefixes if p != s.recording_prefix)]
+            for prefix in fragments:
+                if not prefix.startswith(channel_prefix) or ".." in prefix.split("/") or not prefix.endswith("/"):
+                    raise ValueError("Đường dẫn bản ghi không thuộc thư mục kênh")
 
             domain = os.environ["CLOUDFRONT_DOMAIN"].removeprefix("https://").rstrip("/")
             if not domain or "/" in domain:
@@ -131,11 +133,11 @@ def get_playback(session_id: UUID, user: CurrentUser, db: Database, aws: Aws, re
             for name, value in cookies.items():
                 response.set_cookie(name, value, max_age=7200, expires=expires_at, path=cookie_path,
                                     secure=True, httponly=True, samesite="lax")
-            playlist_url = f"https://{domain}/{recording_prefix}media/hls/master.m3u8"
+            playlists = [f"https://{domain}/{prefix}media/hls/master.m3u8" for prefix in fragments]
         except Exception:
             logger.exception("Không thể tạo signed cookie xem lại cho buổi %s", s.id)
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Không thể cấp quyền xem bản ghi") from None
-        return PlaybackOut(mode="replay", url=playlist_url, expires_at=expires_at)
+        return PlaybackOut(mode="replay", url=playlists[0], fragment_urls=playlists, expires_at=expires_at)
     raise HTTPException(status.HTTP_409_CONFLICT, "Buổi học chưa phát và chưa có bản ghi")
 
 

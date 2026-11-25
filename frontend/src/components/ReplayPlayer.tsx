@@ -7,6 +7,7 @@ import {
 } from "react";
 import type { MediaPlayer } from "amazon-ivs-player";
 import { usePlayback } from "../hooks/usePlayback";
+import { fetchPlaylist, stitchFragments } from "../lib/hlsStitch";
 import { ErrorNotice } from "./Feedback";
 import { PlayerPlaceholder } from "./LivePlayer";
 
@@ -27,7 +28,14 @@ export const ReplayPlayer = forwardRef<
   { sessionId: string; startAt?: number; onTime?: (seconds: number) => void }
 >(function ReplayPlayer({ sessionId, startAt, onTime }, ref) {
   const { playback, error, retry } = usePlayback(sessionId);
-  const url = playback?.mode === "replay" ? playback.url : undefined;
+  const firstUrl = playback?.mode === "replay" ? playback.url : undefined;
+  const fragmentKey =
+    playback?.mode === "replay"
+      ? (playback.fragment_urls ?? []).join("\n")
+      : "";
+  // Nguồn phát: playlist nối mọi mảnh (blob URL) khi buổi có nhiều mảnh, ngược lại playlist của mảnh đầu.
+  const [source, setSource] = useState<{ url: string; stitched: boolean }>();
+  const [fragmentNotice, setFragmentNotice] = useState("");
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerRef = useRef<MediaPlayer>();
   const pendingSeek = useRef<number | undefined>(startAt);
@@ -70,6 +78,41 @@ export const ReplayPlayer = forwardRef<
   }));
 
   useEffect(() => {
+    setSource(undefined);
+    setFragmentNotice("");
+    if (!firstUrl) return;
+    const fragments = fragmentKey ? fragmentKey.split("\n") : [];
+    if (fragments.length < 2) {
+      setSource({ url: firstUrl, stitched: false });
+      return;
+    }
+    const controller = new AbortController();
+    let blobUrl: string | undefined;
+    stitchFragments(fragments, fetchPlaylist, controller.signal)
+      .then((playlist) => {
+        if (controller.signal.aborted) return;
+        blobUrl = URL.createObjectURL(
+          new Blob([playlist.text], { type: "application/vnd.apple.mpegurl" }),
+        );
+        setSource({ url: blobUrl, stitched: true });
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setFragmentNotice(
+          "Buổi học có nhiều đoạn ghi hình nhưng chưa nối được; đang phát đoạn đầu tiên.",
+        );
+        setSource({ url: firstUrl, stitched: false });
+      });
+    return () => {
+      controller.abort();
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+    };
+  }, [firstUrl, fragmentKey, revision]);
+
+  const url = source?.url;
+  const stitched = source?.stitched ?? false;
+
+  useEffect(() => {
     if (!url) return;
     let disposed = false;
     let player: MediaPlayer | undefined;
@@ -91,10 +134,18 @@ export const ReplayPlayer = forwardRef<
         player.attachHTMLVideoElement(videoRef.current);
         player.setAutoplay(false);
         player.addEventListener(ivs.PlayerEventType.ERROR, () => {
-          if (!disposed)
-            setPlayerError(
-              "Chưa phát được bản ghi. Quyền xem có thể đã hết hạn, hãy thử tải lại.",
+          if (disposed) return;
+          if (stitched && firstUrl) {
+            // Trình phát không đọc được playlist nối: vẫn cho xem đoạn đầu như trước.
+            setFragmentNotice(
+              "Buổi học có nhiều đoạn ghi hình nhưng chưa nối được; đang phát đoạn đầu tiên.",
             );
+            setSource({ url: firstUrl, stitched: false });
+            return;
+          }
+          setPlayerError(
+            "Chưa phát được bản ghi. Quyền xem có thể đã hết hạn, hãy thử tải lại.",
+          );
         });
         player.addEventListener(ivs.PlayerEventType.TIME_UPDATE, () => {
           if (!disposed && player) onTimeRef.current?.(player.getPosition());
@@ -117,9 +168,9 @@ export const ReplayPlayer = forwardRef<
       player?.delete();
       playerRef.current = undefined;
     };
-  }, [url, revision]);
+  }, [url, stitched, firstUrl]);
 
-  if (!url)
+  if (!firstUrl)
     return (
       <>
         <ErrorNotice message={error} retry={retry} />
@@ -142,6 +193,11 @@ export const ReplayPlayer = forwardRef<
           aria-label="Bản ghi buổi học"
         />
       </div>
+      {fragmentNotice && (
+        <p className="notice" role="status">
+          {fragmentNotice}
+        </p>
+      )}
       <ErrorNotice
         message={playerError}
         retry={() => {

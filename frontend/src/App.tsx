@@ -2,7 +2,12 @@ import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { AssignmentPage } from "./pages/AssignmentPage";
 import { AuthProvider } from "./auth/AuthProvider";
 import { ProtectedLayout } from "./components/Layout";
-import { ConfirmPage, LoginPage, SignupPage } from "./pages/AuthPages";
+import {
+  ConfirmPage,
+  ForgotPasswordPage,
+  LoginPage,
+  SignupPage,
+} from "./pages/AuthPages";
 import { ClassesPage } from "./pages/ClassesPage";
 import {
   ClassCalendar,
@@ -23,6 +28,7 @@ export function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/signup" element={<SignupPage />} />
           <Route path="/confirm" element={<ConfirmPage />} />
+          <Route path="/forgot" element={<ForgotPasswordPage />} />
           <Route element={<ProtectedLayout />}>
             <Route path="/" element={<ClassesPage />} />
             <Route path="/calendar" element={<CalendarPage />} />

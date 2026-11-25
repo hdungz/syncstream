@@ -130,6 +130,13 @@ def pipeline_input(db: Session, session_id: UUID) -> str | None:
                       sort_keys=True, separators=(",", ":"))
 
 
+def recording_prefixes(db: Session, session_id: UUID) -> list[str]:
+    """Thư mục các mảnh ghi hình tốt của buổi, cùng thứ tự với `pipeline_input` (thứ tự âm thanh được nối)."""
+    return list(db.execute(text("""
+        SELECT prefix FROM session_recordings WHERE session_id = :id AND status = 'ENDED'
+        ORDER BY started_at NULLS LAST, ended_at, prefix"""), {"id": session_id}).scalars())
+
+
 def mark_processing(db: Session, session_id: UUID, execution_arn: str) -> None:
     db.execute(text("""
         UPDATE sessions SET processing_status = 'PROCESSING', execution_arn = :arn,

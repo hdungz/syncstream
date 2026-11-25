@@ -99,7 +99,12 @@ class BroadcastOut(BaseModel):
 
 class PlaybackOut(BaseModel):
     mode: Literal["live", "replay"]
-    url: str = Field(description="live: URL IVS kèm token; replay: URL CloudFront của playlist")
+    url: str = Field(description="live: URL IVS kèm token; replay: URL CloudFront của playlist mảnh ghi hình đầu tiên")
+    fragment_urls: list[str] = Field(
+        default_factory=list,
+        description="Chỉ khi mode = replay: playlist của từng mảnh ghi hình theo thứ tự (mảnh đầu là `url`). "
+                    "Nhiều hơn một mảnh khi giáo viên mất kết nối quá 60 giây; web nối thành một dòng thời gian, "
+                    "khớp với bản ghi lời (SRS 5.5)")
     token: str | None = Field(None, description="Token xem ES384, chỉ có khi mode = live")
     expires_at: datetime
     # Khi mode = replay, API đặt signed cookie CloudFront trong header Set-Cookie.

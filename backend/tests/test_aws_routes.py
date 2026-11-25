@@ -9,7 +9,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.auth import DEMO_STUDENT, DEMO_TEACHER
-from app.db.models import SessionRow
+from app.db.models import RecordingRow, SessionRow
 from app.db.seed import DEMO_CLASS, DEMO_SCHEDULED
 from app.db.session import get_engine
 from app.main import app
@@ -130,6 +130,7 @@ def test_replay_sets_channel_scoped_signed_cookies(fake_aws):
     assert response.status_code == 200
     assert response.json()["mode"] == "replay"
     assert response.json()["url"] == f"https://cdn.example.test/{prefix}media/hls/master.m3u8"
+    assert response.json()["fragment_urls"] == [response.json()["url"]]
     cookies = response.headers.get_list("set-cookie")
     assert len(cookies) == 3
     for name in ("CloudFront-Policy", "CloudFront-Signature", "CloudFront-Key-Pair-Id"):
@@ -139,6 +140,50 @@ def test_replay_sets_channel_scoped_signed_cookies(fake_aws):
         assert "Secure" in cookie and "HttpOnly" in cookie and "SameSite=lax" in cookie
     assert ("sign_cloudfront_cookies",
             f"https://cdn.example.test/ivs/v1/{account_id}/{channel_id}/*", 7200) in fake_aws.calls
+
+
+def test_replay_lists_every_good_fragment_in_recording_order(fake_aws):
+    account_id, channel_id = "123456789012", "channel-abc"
+    base = f"ivs/v1/{account_id}/{channel_id}/2026/11/24/10/"
+    first, second, third = (f"{base}{m}/rec-{n}/" for n, m in ((1, 0), (2, 5), (3, 9)))
+    provision_seeded_session(
+        recording_status="RECORDED",
+        channel_arn=f"arn:aws:ivs:ap-south-1:{account_id}:channel/{channel_id}",
+        recording_prefix=first,
+    )
+    with Session(get_engine()) as db, db.begin():
+        db.add_all([
+            RecordingRow(session_id=DEMO_SCHEDULED, prefix=third, status="ENDED",
+                         started_at=datetime(2026, 11, 24, 10, 9, tzinfo=UTC)),
+            RecordingRow(session_id=DEMO_SCHEDULED, prefix=f"{base}7/rec-failed/", status="FAILED",
+                         started_at=datetime(2026, 11, 24, 10, 7, tzinfo=UTC)),
+            RecordingRow(session_id=DEMO_SCHEDULED, prefix=first, status="ENDED",
+                         started_at=datetime(2026, 11, 24, 10, 0, tzinfo=UTC)),
+            RecordingRow(session_id=DEMO_SCHEDULED, prefix=second, status="ENDED",
+                         started_at=datetime(2026, 11, 24, 10, 5, tzinfo=UTC)),
+        ])
+    response = client.get(f"/api/sessions/{DEMO_SCHEDULED}/playback", headers=S)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["fragment_urls"] == [f"https://cdn.example.test/{p}media/hls/master.m3u8"
+                                     for p in (first, second, third)]
+    assert body["url"] == body["fragment_urls"][0]
+
+
+def test_replay_rejects_fragment_outside_channel(fake_aws):
+    account_id, channel_id = "123456789012", "channel-abc"
+    first = f"ivs/v1/{account_id}/{channel_id}/2026/11/24/10/0/rec-1/"
+    provision_seeded_session(
+        recording_status="RECORDED",
+        channel_arn=f"arn:aws:ivs:ap-south-1:{account_id}:channel/{channel_id}",
+        recording_prefix=first,
+    )
+    with Session(get_engine()) as db, db.begin():
+        db.add(RecordingRow(session_id=DEMO_SCHEDULED, prefix=f"ivs/v1/{account_id}/other/rec-2/",
+                            status="ENDED", started_at=datetime(2026, 11, 24, 10, 5, tzinfo=UTC)))
+    response = client.get(f"/api/sessions/{DEMO_SCHEDULED}/playback", headers=S)
+    assert response.status_code == 502
+    assert fake_aws.calls == []
 
 
 def test_replay_cookie_paths_do_not_collide_between_sessions(fake_aws):

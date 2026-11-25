@@ -7,7 +7,15 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { signUp, confirmSignUp, resendSignUpCode } from "aws-amplify/auth";
+import {
+  confirmResetPassword,
+  confirmSignIn,
+  confirmSignUp,
+  resendSignUpCode,
+  resetPassword,
+  signIn,
+  signUp,
+} from "aws-amplify/auth";
 import { api } from "./api/client";
 import { useAuth } from "./hooks/useAuth";
 import { App } from "./App";
@@ -23,6 +31,9 @@ vi.mock("aws-amplify/auth", () => ({
   confirmSignUp: vi.fn(),
   resendSignUpCode: vi.fn(),
   signIn: vi.fn(),
+  confirmSignIn: vi.fn(),
+  resetPassword: vi.fn(),
+  confirmResetPassword: vi.fn(),
 }));
 vi.mock("./api/client", () => ({
   unauthorizedEvent: "syncstream:unauthorized",
@@ -237,5 +248,92 @@ describe("Vietnamese app flows", () => {
       username: "anh@example.edu.vn",
       confirmationCode: "123456",
     });
+  });
+
+  it("resets a forgotten password with the emailed code", async () => {
+    vi.mocked(useAuth).mockReturnValue({ ...auth, user: null });
+    vi.mocked(resetPassword).mockResolvedValue({
+      isPasswordReset: false,
+      nextStep: {
+        resetPasswordStep: "CONFIRM_RESET_PASSWORD_WITH_CODE",
+        codeDeliveryDetails: { deliveryMedium: "EMAIL" },
+      },
+    });
+    vi.mocked(confirmResetPassword).mockResolvedValue(undefined);
+    open("/login");
+    fireEvent.change(screen.getByLabelText("Email"), {
+      target: { value: "anh@example.edu.vn" },
+    });
+    fireEvent.click(screen.getByRole("link", { name: "Quên mật khẩu?" }));
+    await screen.findByRole("heading", { name: "Quên mật khẩu" });
+    expect(screen.getByLabelText("Email")).toHaveProperty(
+      "value",
+      "anh@example.edu.vn",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Gửi mã" }));
+    await screen.findByLabelText("Mã xác nhận");
+    expect(resetPassword).toHaveBeenCalledWith({
+      username: "anh@example.edu.vn",
+    });
+    fireEvent.change(screen.getByLabelText("Mã xác nhận"), {
+      target: { value: "654321" },
+    });
+    fireEvent.change(screen.getByLabelText("Mật khẩu mới"), {
+      target: { value: "matkhaumoi9" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Đặt mật khẩu mới" }));
+    await screen.findByRole("heading", { name: "Đã đổi mật khẩu" });
+    expect(confirmResetPassword).toHaveBeenCalledWith({
+      username: "anh@example.edu.vn",
+      confirmationCode: "654321",
+      newPassword: "matkhaumoi9",
+    });
+  });
+
+  it("does not reveal whether an email is registered when resetting a password", async () => {
+    vi.mocked(useAuth).mockReturnValue({ ...auth, user: null });
+    vi.mocked(resetPassword).mockRejectedValue(
+      Object.assign(new Error("no user"), { name: "UserNotFoundException" }),
+    );
+    open("/forgot");
+    fireEvent.change(screen.getByLabelText("Email"), {
+      target: { value: "khongco@example.edu.vn" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Gửi mã" }));
+    await screen.findByText(/Nếu email này đã đăng ký/);
+    expect(screen.getByLabelText("Mã xác nhận")).toBeTruthy();
+  });
+
+  it("asks an admin-created account for a new password on first sign-in", async () => {
+    vi.mocked(useAuth).mockReturnValue({ ...auth, user: null });
+    vi.mocked(signIn).mockResolvedValue({
+      isSignedIn: false,
+      nextStep: { signInStep: "CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED" },
+    });
+    vi.mocked(confirmSignIn).mockResolvedValue({
+      isSignedIn: true,
+      nextStep: { signInStep: "DONE" },
+    });
+    open("/login");
+    fireEvent.change(screen.getByLabelText("Email"), {
+      target: { value: "gv@example.edu.vn" },
+    });
+    fireEvent.change(screen.getByLabelText("Mật khẩu"), {
+      target: { value: "Tam-thoi-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }));
+    await screen.findByRole("heading", { name: "Đặt mật khẩu mới" });
+    fireEvent.change(screen.getByLabelText("Mật khẩu mới"), {
+      target: { value: "matkhaumoi9" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Lưu mật khẩu và đăng nhập" }),
+    );
+    await waitFor(() =>
+      expect(confirmSignIn).toHaveBeenCalledWith({
+        challengeResponse: "matkhaumoi9",
+      }),
+    );
+    expect(auth.refresh).toHaveBeenCalled();
   });
 });

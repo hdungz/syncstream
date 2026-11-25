@@ -706,9 +706,14 @@ export interface components {
             mode: "live" | "replay";
             /**
              * Url
-             * @description live: URL IVS kèm token; replay: URL CloudFront của playlist
+             * @description live: URL IVS kèm token; replay: URL CloudFront của playlist mảnh ghi hình đầu tiên
              */
             url: string;
+            /**
+             * Fragment Urls
+             * @description Chỉ khi mode = replay: playlist của từng mảnh ghi hình theo thứ tự (mảnh đầu là `url`). Nhiều hơn một mảnh khi giáo viên mất kết nối quá 60 giây; web nối thành một dòng thời gian, khớp với bản ghi lời (SRS 5.5)
+             */
+            fragment_urls?: string[];
             /**
              * Token
              * @description Token xem ES384, chỉ có khi mode = live
