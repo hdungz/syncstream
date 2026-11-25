@@ -108,10 +108,12 @@ describe("isolated mock preview", () => {
     await screen.findByText(
       "Các em mở tài liệu tuần 9, phần cân bằng tải nhé.",
     );
-    const summary = screen.getByText("Thiết lập phát (OBS)");
+    const summary = screen.getByText("Phát bài giảng");
     const details = summary.closest("details")!;
     details.open = true;
     fireEvent(details, new Event("toggle"));
+    // Mặc định là phát từ trình duyệt (FR-16); thông tin cho OBS nằm ở thẻ thứ hai.
+    fireEvent.click(await screen.findByRole("tab", { name: "Phát bằng OBS" }));
     await screen.findByLabelText("Khóa luồng");
     expect(screen.getByLabelText("Khóa luồng").getAttribute("type")).toBe(
       "password",

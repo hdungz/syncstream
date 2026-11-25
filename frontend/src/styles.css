@@ -814,6 +814,52 @@ dialog::backdrop {
 .broadcast-fields .inline-actions {
   min-height: 40px;
 }
+.broadcast-modes {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+  margin: -8px 0 20px;
+}
+.broadcast-modes button {
+  background: transparent;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  padding: 8px 12px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.broadcast-modes button.active {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+}
+.browser-broadcast {
+  display: grid;
+  gap: 16px;
+}
+.browser-broadcast-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+.browser-broadcast-controls label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 220px;
+}
+.browser-broadcast-preview {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  height: auto;
+  border-radius: 8px;
+  background: #0f1720;
+}
+.browser-broadcast-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
 .obs-guide {
   margin-top: 24px;
   font-size: 12px;
