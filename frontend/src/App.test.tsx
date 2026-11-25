@@ -45,6 +45,8 @@ vi.mock("./api/client", () => ({
     transcript: vi.fn(),
     playback: vi.fn(),
     broadcast: vi.fn(),
+    updateSession: vi.fn(),
+    deleteSession: vi.fn(),
     modules: vi.fn().mockResolvedValue([]),
   },
 }));
@@ -195,6 +197,83 @@ describe("Vietnamese app flows", () => {
       name: "Buổi học vừa kết thúc",
     });
     expect(document.querySelector("video")).toBeNull();
+  });
+  it("lets the class teacher rename and reschedule a session", async () => {
+    vi.mocked(useAuth).mockReturnValue({
+      ...auth,
+      user: { ...user, role: "teacher" },
+    });
+    vi.mocked(api.classes).mockResolvedValue([
+      {
+        id: "c1",
+        name: "Điện toán đám mây",
+        my_role: "teacher",
+        join_code: "K7Q2XM",
+        created_at: "2026-11-01T00:00:00Z",
+      },
+    ]);
+    vi.mocked(api.updateSession).mockResolvedValue({
+      ...session,
+      title: "Auto Scaling (dời lịch)",
+      scheduled_at: "2026-12-01T03:00:00Z",
+    });
+    open("/sessions/s1");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Sửa buổi học" }),
+    );
+    fireEvent.change(screen.getByLabelText("Tiêu đề"), {
+      target: { value: "  Auto Scaling (dời lịch) " },
+    });
+    fireEvent.change(screen.getByLabelText(/Thời gian dự kiến/), {
+      target: { value: "2026-12-01T10:00" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Auto Scaling (dời lịch)",
+    });
+    expect(api.updateSession).toHaveBeenCalledWith("s1", {
+      title: "Auto Scaling (dời lịch)",
+      scheduled_at: "2026-12-01T03:00:00.000Z",
+    });
+  });
+  it("deletes a recorded session after confirmation and returns to the class sessions", async () => {
+    vi.mocked(useAuth).mockReturnValue({
+      ...auth,
+      user: { ...user, role: "teacher" },
+    });
+    vi.mocked(api.classes).mockResolvedValue([
+      {
+        id: "c1",
+        name: "Điện toán đám mây",
+        my_role: "teacher",
+        join_code: "K7Q2XM",
+        created_at: "2026-11-01T00:00:00Z",
+      },
+    ]);
+    vi.mocked(api.deleteSession).mockResolvedValue(undefined);
+    vi.mocked(api.sessions).mockResolvedValue([]);
+    open("/sessions/s1");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Xóa buổi học" }),
+    );
+    await screen.findByText(/Bản ghi gốc vẫn được lưu trữ/);
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(
+      Array.from(dialog.querySelectorAll("button")).find(
+        (b) => b.textContent === "Xóa buổi học",
+      )!,
+    );
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/classes/c1/sessions"),
+    );
+    expect(api.deleteSession).toHaveBeenCalledWith("s1");
+  });
+  it("does not show edit or delete to students", async () => {
+    open("/sessions/s1");
+    await screen.findByText("Tự động điều chỉnh số lượng máy chủ.");
+    expect(screen.queryByRole("button", { name: "Sửa buổi học" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Xóa buổi học" })).toBeNull();
   });
   it("registers required email and name attributes, then confirms the emailed code", async () => {
     vi.mocked(useAuth).mockReturnValue({ ...auth, user: null });

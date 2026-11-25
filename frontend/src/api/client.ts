@@ -133,6 +133,15 @@ export const api = {
       params: { session_id: id },
       signal,
     }),
+  updateSession: (id: string, body: Model<"SessionUpdate">) =>
+    request("/api/sessions/{session_id}", "patch", {
+      params: { session_id: id },
+      body,
+    }),
+  deleteSession: (id: string) =>
+    request("/api/sessions/{session_id}", "delete", {
+      params: { session_id: id },
+    }),
   endSession: (id: string) =>
     request("/api/sessions/{session_id}/end", "post", {
       params: { session_id: id },

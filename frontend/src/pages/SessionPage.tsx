@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import type { FormEvent } from "react";
 import { api } from "../api/client";
 import type { Model } from "../api/client";
 import { useAuth } from "../hooks/useAuth";
 import { useResource } from "../hooks/useResource";
 import { useSessionStatus } from "../hooks/useSessionStatus";
-import { errorMessage } from "../lib/errors";
-import { dateTime, timestamp } from "../lib/format";
+import { AppError, errorMessage } from "../lib/errors";
+import {
+  dateTime,
+  isoToVietnamInput,
+  timestamp,
+  vietnamDateToIso,
+} from "../lib/format";
 import { BroadcastPanel } from "../components/BroadcastPanel";
 import { ChatPanel } from "../components/ChatPanel";
 import { Dialog } from "../components/Dialog";
@@ -98,6 +104,179 @@ function EndSessionButton({
   );
 }
 
+type SessionMeta = { title: string; scheduled_at: string };
+
+/** Giáo viên sửa tiêu đề, giờ dự kiến (PATCH /sessions/{id}). */
+function EditSessionButton({
+  sessionId,
+  meta,
+  onSaved,
+}: {
+  sessionId: string;
+  meta: SessionMeta;
+  onSaved: (meta: SessionMeta) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState(meta.title);
+  const [scheduled, setScheduled] = useState(
+    isoToVietnamInput(meta.scheduled_at),
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  function show() {
+    setTitle(meta.title);
+    setScheduled(isoToVietnamInput(meta.scheduled_at));
+    setError("");
+    setOpen(true);
+  }
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      if (!title.trim()) throw new AppError("Vui lòng nhập tiêu đề buổi học.");
+      const saved = await api.updateSession(sessionId, {
+        title: title.trim(),
+        scheduled_at: vietnamDateToIso(scheduled),
+      });
+      onSaved({ title: saved.title, scheduled_at: saved.scheduled_at });
+      setOpen(false);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <button type="button" className="button secondary" onClick={show}>
+        Sửa buổi học
+      </button>
+      {open && (
+        <Dialog title="Sửa buổi học" onClose={() => setOpen(false)}>
+          <ErrorNotice message={error} />
+          <form className="form-stack" onSubmit={(event) => void submit(event)}>
+            <label>
+              Tiêu đề
+              <input
+                required
+                maxLength={200}
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+              />
+            </label>
+            <label>
+              Thời gian dự kiến
+              <input
+                type="datetime-local"
+                required
+                value={scheduled}
+                onChange={(event) => setScheduled(event.target.value)}
+                aria-describedby="edit-schedule-hint"
+              />
+              <span className="field-hint" id="edit-schedule-hint">
+                Theo giờ Việt Nam (UTC+7).
+              </span>
+            </label>
+            <div className="dialog-actions">
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => setOpen(false)}
+                disabled={busy}
+              >
+                Hủy
+              </button>
+              <button className="button" disabled={busy}>
+                {busy ? "Đang lưu…" : "Lưu"}
+              </button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+/**
+ * Giáo viên xóa buổi học (DELETE /sessions/{id}). Buổi chưa phát: xóa hẳn cùng kênh phát và phòng chat.
+ * Buổi đã có bản ghi: ẩn khỏi lớp, bản ghi gốc vẫn được giữ. Đang phát: API trả 409, hiện lời nhắc kết thúc trước.
+ */
+function DeleteSessionButton({
+  sessionId,
+  classId,
+  status,
+}: {
+  sessionId: string;
+  classId: string;
+  status: Model<"Status">;
+}) {
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const recorded = status.recording_status !== "NONE";
+  async function confirm() {
+    setBusy(true);
+    setError("");
+    try {
+      await api.deleteSession(sessionId);
+      navigate(`/classes/${classId}/sessions`, { replace: true });
+    } catch (err) {
+      setError(
+        err instanceof AppError && err.status === 409
+          ? status.session_status === "LIVE"
+            ? "Buổi học đang phát. Hãy kết thúc buổi học trước khi xóa."
+            : "Bản ghi đang được lưu. Vui lòng thử lại sau ít phút."
+          : errorMessage(err),
+      );
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="button ghost"
+        onClick={() => {
+          setError("");
+          setOpen(true);
+        }}
+      >
+        Xóa buổi học
+      </button>
+      {open && (
+        <Dialog title="Xóa buổi học?" onClose={() => setOpen(false)}>
+          <p>
+            {recorded
+              ? "Buổi học sẽ biến mất khỏi lớp, kể cả bản xem lại, bản ghi lời và kết quả tìm kiếm. Bản ghi gốc vẫn được lưu trữ."
+              : "Buổi học chưa phát nên sẽ bị xóa hẳn cùng khóa phát và phòng trò chuyện."}
+          </p>
+          <ErrorNotice message={error} />
+          <div className="dialog-actions">
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => setOpen(false)}
+              disabled={busy}
+            >
+              Hủy
+            </button>
+            <button
+              type="button"
+              className="button danger"
+              onClick={() => void confirm()}
+              disabled={busy}
+            >
+              {busy ? "Đang xóa…" : "Xóa buổi học"}
+            </button>
+          </div>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
 function SessionContent({
   session,
   classroom,
@@ -112,21 +291,37 @@ function SessionContent({
   );
   const teacher = user?.role === "teacher" && classroom?.my_role === "teacher";
   const ready = status.processing_status === "READY";
+  const [meta, setMeta] = useState<SessionMeta>({
+    title: session.title,
+    scheduled_at: session.scheduled_at,
+  });
   const info = (
     <header className="session-info">
-      <h1>{session.title}</h1>
+      <h1>{meta.title}</h1>
       <p className="muted">
         <Link to={`/classes/${session.class_id}`}>
           {classroom?.name || "Quay lại lớp học"}
         </Link>
-        <time dateTime={session.scheduled_at}>
-          {dateTime(session.scheduled_at)}
-        </time>
+        <time dateTime={meta.scheduled_at}>{dateTime(meta.scheduled_at)}</time>
       </p>
       <StatusBadges status={status} />
-      {teacher && status.session_status !== "ENDED" && (
+      {teacher && (
         <div className="session-actions">
-          <EndSessionButton sessionId={session.id} onEnded={replace} />
+          {status.session_status !== "ENDED" && (
+            <EndSessionButton sessionId={session.id} onEnded={replace} />
+          )}
+          <EditSessionButton
+            sessionId={session.id}
+            meta={meta}
+            onSaved={setMeta}
+          />
+          {status.session_status !== "LIVE" && (
+            <DeleteSessionButton
+              sessionId={session.id}
+              classId={session.class_id}
+              status={status}
+            />
+          )}
         </div>
       )}
     </header>
@@ -141,7 +336,7 @@ function SessionContent({
               label: classroom?.name || "Lớp học",
               to: `/classes/${session.class_id}`,
             },
-            { label: session.title },
+            { label: meta.title },
           ]}
         />
         {info}

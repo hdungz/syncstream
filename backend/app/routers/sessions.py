@@ -24,6 +24,8 @@ from ..models import (
     Role,
     SessionOut,
     SessionStatus,
+    SessionSummary,
+    SessionUpdate,
     Status,
     TranscriptChunk,
     TranscriptOut,
@@ -47,6 +49,53 @@ def get_session(session_id: UUID, user: CurrentUser, db: Database) -> SessionOut
     return SessionOut(id=s.id, class_id=s.class_id, title=s.title, scheduled_at=s.scheduled_at, status=status_of(s),
                       summary=s.summary if ready else None, chapters=chapters,
                       duration_s=s.duration_s, failed_step=s.failed_step)
+
+
+@router.patch("/{session_id}", summary="Sửa tiêu đề hoặc giờ dự kiến (giáo viên của lớp)")
+def update_session(session_id: UUID, body: SessionUpdate, user: CurrentUser, db: Database) -> SessionSummary:
+    s, role = get_session_for(db, user, session_id)
+    require_class_teacher(role)
+    if body.title is None and body.scheduled_at is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Không có gì để sửa")
+    if body.title is not None:
+        if not body.title.strip():
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Tiêu đề không được để trống")
+        s.title = body.title.strip()
+    if body.scheduled_at is not None:
+        s.scheduled_at = body.scheduled_at
+    db.commit()
+    db.refresh(s)
+    return SessionSummary(id=s.id, class_id=s.class_id, title=s.title, scheduled_at=s.scheduled_at, status=status_of(s))
+
+
+@router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT,
+               summary="Xóa buổi học (giáo viên của lớp)",
+               description="Buổi chưa từng ghi hình: xóa hẳn cùng kênh IVS và phòng chat. Buổi đã có bản ghi: chỉ ẩn, "
+                           "bản ghi gốc trên S3 giữ nguyên (FR-08). Đang phát hoặc đang lưu bản ghi: 409.")
+def delete_session(session_id: UUID, user: CurrentUser, db: Database, aws: Aws) -> Response:
+    s, role = get_session_for(db, user, session_id)
+    require_class_teacher(role)
+    if s.session_status == SessionStatus.LIVE:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Buổi học đang phát; hãy kết thúc buổi học trước khi xóa")
+    if s.recording_status == RecordingStatus.RECORDING:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Đang lưu bản ghi; vui lòng thử lại sau ít phút")
+    if s.recording_status != RecordingStatus.NONE:
+        # RECORDED hoặc RECORDING_FAILED: có thể còn bản ghi trên S3 nên chỉ ẩn; pipeline và reconciler vẫn chạy.
+        repo.hide_session(db, s.id)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    channel_arn, room_arn, cleaned = s.channel_arn, s.chat_room_arn, s.ivs_cleaned_at
+    release(db)  # gọi IVS không giữ kết nối DB
+    if not cleaned:
+        try:
+            for arn, delete in ((room_arn, aws.delete_room), (channel_arn, aws.delete_channel)):
+                if arn:
+                    delete(arn)
+        except Exception:
+            logger.exception("Không xóa được kênh hoặc phòng chat của buổi %s", session_id)
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Không xóa được kênh phát, vui lòng thử lại") from None
+    if not repo.delete_session(db, session_id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Buổi học vừa bắt đầu phát; hãy kết thúc buổi học trước khi xóa")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/{session_id}/status", summary="Ba trạng thái, dùng cho polling mỗi 3 giây")

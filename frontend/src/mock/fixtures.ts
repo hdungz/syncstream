@@ -297,6 +297,18 @@ export function request(url: string, method: string, body: unknown): unknown {
   if (!session) throw new AppError("Không tìm thấy buổi học.", 404);
   switch (match?.[2]) {
     case undefined:
+      if (method === "patch") {
+        const patch = (body ?? {}) as Model<"SessionUpdate">;
+        if (patch.title) session.title = patch.title;
+        if (patch.scheduled_at) session.scheduled_at = patch.scheduled_at;
+        return session;
+      }
+      if (method === "delete") {
+        if (session.status.session_status === "LIVE")
+          throw new AppError("Buổi học đang phát.", 409);
+        sessions.splice(sessions.indexOf(session), 1);
+        return undefined;
+      }
       return session;
     case "status":
       return session.status;

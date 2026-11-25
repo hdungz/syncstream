@@ -88,10 +88,15 @@ export interface paths {
         get: operations["get_session_api_sessions__session_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Xóa buổi học (giáo viên của lớp)
+         * @description Buổi chưa từng ghi hình: xóa hẳn cùng kênh IVS và phòng chat. Buổi đã có bản ghi: chỉ ẩn, bản ghi gốc trên S3 giữ nguyên (FR-08). Đang phát hoặc đang lưu bản ghi: 409.
+         */
+        delete: operations["delete_session_api_sessions__session_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Sửa tiêu đề hoặc giờ dự kiến (giáo viên của lớp) */
+        patch: operations["update_session_api_sessions__session_id__patch"];
         trace?: never;
     };
     "/api/sessions/{session_id}/status": {
@@ -899,6 +904,16 @@ export interface components {
             scheduled_at: string;
             status: components["schemas"]["Status"];
         };
+        /**
+         * SessionUpdate
+         * @description Sửa buổi học: chỉ gửi trường cần đổi.
+         */
+        SessionUpdate: {
+            /** Title */
+            title?: string | null;
+            /** Scheduled At */
+            scheduled_at?: string | null;
+        };
         /** Status */
         Status: {
             session_status: components["schemas"]["SessionStatus"];
@@ -1278,6 +1293,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_session_api_sessions__session_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-debug-user"?: string | null;
+                "x-debug-role"?: components["schemas"]["Role"] | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_session_api_sessions__session_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-debug-user"?: string | null;
+                "x-debug-role"?: components["schemas"]["Role"] | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSummary"];
                 };
             };
             /** @description Validation Error */

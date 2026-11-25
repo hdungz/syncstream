@@ -23,7 +23,7 @@ def class_for(db: Session, class_id: UUID, user_sub: str) -> tuple[ClassRow, Rol
 def session_for(db: Session, session_id: UUID, user_sub: str) -> tuple[SessionRow, Role] | None:
     row = db.execute(
         select(SessionRow, Enrollment.role).join(Enrollment, Enrollment.class_id == SessionRow.class_id)
-        .where(SessionRow.id == session_id, Enrollment.user_sub == user_sub),
+        .where(SessionRow.id == session_id, Enrollment.user_sub == user_sub, SessionRow.deleted_at.is_(None)),
     ).first()
     return (row[0], Role(row[1])) if row else None
 
@@ -59,8 +59,30 @@ def my_classes(db: Session, user_sub: str) -> list[tuple[ClassRow, Role]]:
 
 
 def list_sessions(db: Session, class_id: UUID) -> Sequence[SessionRow]:
-    return db.scalars(select(SessionRow).where(SessionRow.class_id == class_id)
+    return db.scalars(select(SessionRow).where(SessionRow.class_id == class_id, SessionRow.deleted_at.is_(None))
                       .order_by(SessionRow.scheduled_at, SessionRow.id)).all()
+
+
+def delete_session(db: Session, session_id: UUID) -> bool:
+    """Xóa hẳn buổi chưa từng ghi hình (kèm nội dung Modules trỏ tới nó). Có điều kiện: buổi vừa bắt đầu phát trong lúc
+    API xóa kênh thì không xóa, trả False để router báo 409."""
+    # Khóa ngoại module_items.session_id là ON DELETE SET NULL: xóa trước các mục "buổi học" trỏ tới buổi này,
+    # nếu không xóa được buổi thì rollback cả hai.
+    db.execute(text("DELETE FROM module_items WHERE kind = 'session' AND session_id = :id"), {"id": session_id})
+    deleted = db.execute(text("""
+        DELETE FROM sessions WHERE id = :id AND recording_status = 'NONE' AND session_status <> 'LIVE'
+    """), {"id": session_id}).rowcount
+    if not deleted:
+        db.rollback()
+        return False
+    db.commit()
+    return True
+
+
+def hide_session(db: Session, session_id: UUID) -> None:
+    db.execute(text("UPDATE sessions SET deleted_at = now() WHERE id = :id AND deleted_at IS NULL"),
+               {"id": session_id})
+    db.commit()
 
 
 def create_session(db: Session, class_id: UUID, body: SessionCreate) -> SessionRow:
@@ -157,7 +179,7 @@ def search(db: Session, class_id: UUID, q: str) -> list[SearchHit]:
         JOIN sessions s ON s.id = c.session_id
         CROSS JOIN websearch_to_tsquery('simple', public.f_unaccent(:q)) AS query
         CROSS JOIN phraseto_tsquery('simple', public.f_unaccent(:q)) AS phrase
-        WHERE s.class_id = :class_id AND c.tsv @@ query
+        WHERE s.class_id = :class_id AND s.deleted_at IS NULL AND c.tsv @@ query
         ORDER BY strpos(lower(c.text), lower(btrim(:q))) > 0 DESC,
                  c.tsv @@ phrase DESC,
                  rank DESC, s.scheduled_at, s.id, c.no
@@ -180,7 +202,7 @@ def search_candidates(db: Session, class_id: UUID, q: str, top: int = 12) -> lis
             FROM transcript_chunks c
             JOIN sessions s ON s.id = c.session_id
             CROSS JOIN query
-            WHERE s.class_id = :class_id AND c.tsv @@ query.any_word
+            WHERE s.class_id = :class_id AND s.deleted_at IS NULL AND c.tsv @@ query.any_word
             ORDER BY strpos(lower(c.text), lower(btrim(:q))) > 0 DESC,
                      c.tsv @@ query.phrase DESC,
                      ts_rank_cd(c.tsv, query.any_word) DESC, c.session_id, c.no

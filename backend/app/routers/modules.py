@@ -129,8 +129,10 @@ def _modules_out(db: Session, user: User, class_id: UUID, role: Role) -> list[Mo
             SubmissionRow.item_id.in_(item_ids), SubmissionRow.student_sub == user.id))}
     return [ModuleOut(id=m.id, title=m.title, position=m.position,
                       # Sắp lại theo position: collection đã nạp trước khi đổi thứ tự vẫn giữ thứ tự cũ.
+                      # Nội dung trỏ tới buổi đã bị giáo viên xóa (ẩn) thì không hiện.
                       items=[_item_out(item, role, mine, counts)
-                             for item in sorted(m.items, key=lambda row: row.position)]) for m in modules]
+                             for item in sorted(m.items, key=lambda row: row.position)
+                             if not (item.session and item.session.deleted_at)]) for m in modules]
 
 
 def _reorder(rows: list, moving, position: int) -> None:
@@ -230,7 +232,7 @@ def create_item(module_id: UUID, body: ModuleItemIn, user: CurrentUser, db: Data
         item.url = body.url
     elif body.kind == "session":
         session = db.get(SessionRow, body.session_id) if body.session_id else None
-        if session is None or session.class_id != module.class_id:
+        if session is None or session.class_id != module.class_id or session.deleted_at:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Buổi học không thuộc lớp này")
         item.session_id = session.id
     elif body.kind == "assignment":

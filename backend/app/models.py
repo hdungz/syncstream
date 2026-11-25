@@ -63,6 +63,12 @@ class SessionCreate(BaseModel):
     scheduled_at: datetime
 
 
+class SessionUpdate(BaseModel):
+    """Sửa buổi học: chỉ gửi trường cần đổi."""
+    title: str | None = Field(None, min_length=1, max_length=200)
+    scheduled_at: datetime | None = None
+
+
 class Status(BaseModel):
     session_status: SessionStatus
     recording_status: RecordingStatus

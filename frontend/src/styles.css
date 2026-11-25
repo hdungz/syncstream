@@ -1353,6 +1353,9 @@ dialog::backdrop {
 }
 .session-actions {
   margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 /* ===== Khung kiểu LMS (đợt 1): menu toàn trang, bảng điều khiển, trang lớp, lịch ===== */
