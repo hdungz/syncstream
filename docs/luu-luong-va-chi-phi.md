@@ -98,3 +98,32 @@ một giờ học.
 
 Chi phí thật của đồ án tới 14/11: 7,14 USD sử dụng, trừ hết vào credit (Cost Explorer). Lượt E1 20 bản ghi 10 phút tốn
 khoảng 1,2 USD Transcribe; lượt giờ cao điểm 20 lớp ước khoảng 10 USD.
+
+## 6. Chất lượng thích ứng theo mạng (S3.08, đo ngày 28/11/2026)
+
+Từ 28/11 buổi mới dùng kênh IVS `ADVANCED_HD`, preset tiết kiệm băng thông (`CONSTRAINED_BANDWIDTH_DELIVERY`):
+IVS chuyển mã luồng 720p của giáo viên ra nhiều mức, trình phát tự chọn theo mạng của từng học sinh và cho chọn tay.
+Buổi tạo trước đó vẫn dùng kênh `BASIC` một mức. Quay về `BASIC` bằng biến môi trường `IVS_CHANNEL_TYPE`, không sửa code.
+
+| Mã | Yêu cầu | Kết quả đo | Đạt |
+|---|---|---|---|
+| NFR-19 | Mỗi buổi có ít nhất 4 mức để người xem mạng yếu tự hạ chất lượng | Trực tiếp và bản ghi đều có 5 mức: 720p (1,94 Mbps), 480p (0,78), 360p (0,40), 160p (0,22), chỉ âm thanh (0,14). Đọc được đoạn video của cả 5 mức trong bản ghi bằng signed cookie | Có |
+| NFR-20 | Học sinh chọn Tự động, 720p, 480p, 360p, 160p, chỉ âm thanh; đổi không tải lại trang; nhớ lựa chọn | Thử bằng trình phát IVS thật (dev:mock, luồng HLS nhiều mức): đổi sang mức thấp nhất thì video đổi kích thước trong khoảng 3 s; tải lại trang vẫn giữ mức đã chọn. 5 test web | Có |
+| NFR-21 | Độ trễ trực tiếp vẫn đạt NFR-01; không cộng dồn sau khi giật | Từ lúc IVS ghi một đoạn tới lúc đoạn đó có trên CDN: trung vị 1,2 s, lớn nhất 4,2 s (24 mẫu, mức 720p và 160p như nhau). Trình phát bật `setRebufferToLive`. Chưa đo từ màn hình phát tới màn hình xem (NFR-01 đầy đủ cộng thêm bộ đệm của trình phát) | Một phần |
+| NFR-22 | Chi phí minh bạch | Bảng dưới | Có |
+| NFR-23 | Pipeline vẫn READY; tách âm thanh không tải video 720p | Buổi 150 s: READY sau 252 s kể từ lúc kết thúc. Task ffmpeg chỉ tải `audio_only/playlist.m3u8` (17 file, âm thanh 148,1 s, 1,16 MB) | Có |
+
+Chi phí một giờ học, 40 học sinh, giá Đông Nam Á (Việt Nam), kênh `ADVANCED_HD` (phí nhận luồng 0,85 USD/giờ thay vì 0,20):
+
+| Học sinh xem ở mức | IVS một giờ học (USD) | So với BASIC (3,88) |
+|---|---|---|
+| Cả 40 em 720p | 0,85 + 40 × 0,092 = 4,53 | +17% |
+| 20 em 720p, 20 em 480p hoặc thấp hơn | 0,85 + 1,84 + 0,92 = 3,61 | -7% |
+| 10 em 720p, 30 em 480p hoặc thấp hơn | 0,85 + 0,92 + 1,38 = 3,15 | -19% |
+
+Mức 480p, 360p, 160p đều tính giá SD (0,046 USD mỗi người mỗi giờ); chỉ âm thanh 0,0092. Hòa vốn với kênh `BASIC`
+khi khoảng 14/40 học sinh xem dưới 720p; hòa vốn với IVS Real-Time (41 × 0,092 = 3,77 USD) khi khoảng 17/40.
+Tỉ lệ học sinh tự hạ mức là giả định, cần đo bằng số liệu xem thật.
+
+Bản ghi tốn thêm S3 vì ghi đủ 5 mức (khoảng 3,5 Mbps thay vì 2,5 Mbps, tức khoảng 1,6 GB thay vì 1,1 GB mỗi giờ học),
+thêm khoảng 0,01 USD mỗi tháng lưu. Đổi lại, bản xem lại cũng tự hạ mức cho học sinh mạng yếu.
