@@ -4,7 +4,6 @@ Nền tảng livestream lớp học trên AWS. Giảng viên phát trực tiếp
 hệ thống tự tạo bản xem lại kèm bản ghi lời, tóm tắt, chia chương, tìm kiếm theo nội dung và trợ giảng AI hỏi đáp trên
 chính buổi học.
 
-Đồ án môn Điện toán đám mây, Nhóm 3.
 
 ![Kiến trúc SyncStream trên AWS](docs/images/kien-truc.png)
 
@@ -109,8 +108,6 @@ Chi phí nền khi chạy 24/7 khoảng 71 USD/tháng, chưa tính giờ phát I
 [docs/luu-luong-va-chi-phi.md](docs/luu-luong-va-chi-phi.md)).
 
 ## Môi trường của nhóm
-
-- Tài khoản AWS `505464394550`, region `ap-south-1` (Mumbai). Mỗi thành viên dùng IAM user riêng, không dùng root.
 - LLM: Amazon Bedrock, Claude Haiku 4.5 qua inference profile global.
 - Tài liệu gốc: [SRS v1.1](https://claude.ai/artifact/JAERqMzGt5bQL9BY6W3sZZ), [Kiến trúc v1.1](https://claude.ai/artifact/SV1XrmugMcV5XDbmnDrYQ6),
   [kế hoạch công việc](https://docs.google.com/spreadsheets/d/1LvZ3oP9mpBPDdcD6uh6Mz-km1MF-DNlCgU6LErb3v5U/edit). Bản markdown trong
